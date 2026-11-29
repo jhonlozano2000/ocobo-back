@@ -12,6 +12,7 @@ use App\Models\UsersActivityLog;
 use App\Models\VentanillaUnica\Enviados\VentanillaRadicaEnviados;
 use App\Models\VentanillaUnica\Internos\VentanillaRadicaInterno;
 use App\Models\VentanillaUnica\Recibidos\VentanillaRadicaReci;
+use App\Services\Metricas\ArchivosMetricasService;
 use App\Services\OfiArchivo\TiposDocumentalesExpediente;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -43,12 +44,22 @@ class CrmDashboardService extends MetricasDashboard
         ['tabler-briefcase', 'secondary'],
     ];
 
+    public function __construct(private ArchivosMetricasService $archivosMetricas) {}
+
     public function datos(User $user): array
     {
         $alcance = $this->alcance($user);
         $radicados = array_intersect_key($alcance, self::ETIQUETAS_TIPO);
+        $almacenamiento = $this->archivosMetricas->almacenamiento(now());
+        $capacidadMb = filter_var(config('filesystems.contracted_capacity_mb'), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, 1024 ** 2)],
+        ]);
 
         return [
+            'almacenamiento' => [
+                'bytes_utilizados' => max(0, $almacenamiento['bytes']),
+                'bytes_contratados' => $capacidadMb ? $capacidadMb * 1024 ** 2 : null,
+            ],
             'distributed_orders' => $this->radicacionDiaria($alcance['recibidos']),
             'yearly_sales' => $this->tramiteYCierre($radicados),
             'card_stats' => [

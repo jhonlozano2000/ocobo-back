@@ -40,9 +40,6 @@ class ArchivosMetricasService
         $totales['bytes_netos'] = $totales['bytes'] - $totales['bytes_eliminados'];
         $totales['peso_promedio'] = $totales['archivos'] ? (int) round($totales['bytes'] / $totales['archivos']) : 0;
 
-        // Lo almacenado a la fecha (sin el rango): todo lo cargado menos lo eliminado
-        $historico = $this->sumas($this->base($filtros)->where('ocurrido_en', '<=', $hasta)->selectRaw(self::SUMAS)->toBase()->first());
-
         $periodo = $porMes ? "DATE_FORMAT(ocurrido_en, '%Y-%m')" : 'DATE(ocurrido_en)';
         $serie = $enRango()
             ->selectRaw("{$periodo} AS periodo, ".self::SUMAS)
@@ -60,10 +57,7 @@ class ArchivosMetricasService
                 'dependencia_id' => $filtros['dependencia_id'] ?? null,
             ],
             'totales' => $totales,
-            'almacenamiento' => [
-                'archivos' => $historico['archivos'] - $historico['archivos_eliminados'],
-                'bytes' => $historico['bytes'] - $historico['bytes_eliminados'],
-            ],
+            'almacenamiento' => $this->almacenamiento($hasta, $filtros),
             'serie' => $this->serieCompleta($serie, $desde, $hasta, $porMes),
             'por_modulo' => $cargados()
                 ->selectRaw('modulo, submodulo, COUNT(*) AS archivos, SUM(bytes) AS bytes')
@@ -90,6 +84,18 @@ class ArchivosMetricasService
                 ->map(fn ($f) => ['dependencia_id' => (int) $f->dependencia_id, 'dependencia' => $f->dependencia]
                     + $this->enteros($f, ['archivos', 'bytes']))
                 ->all(),
+        ];
+    }
+
+    /** Almacenamiento neto acumulado a la fecha de corte. */
+    public function almacenamiento(Carbon $hasta, array $filtros = []): array
+    {
+        $historico = $this->sumas($this->base($filtros)->where('ocurrido_en', '<=', $hasta)
+            ->selectRaw(self::SUMAS)->toBase()->first());
+
+        return [
+            'archivos' => $historico['archivos'] - $historico['archivos_eliminados'],
+            'bytes' => $historico['bytes'] - $historico['bytes_eliminados'],
         ];
     }
 

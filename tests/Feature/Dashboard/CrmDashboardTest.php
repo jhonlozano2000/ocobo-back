@@ -18,11 +18,14 @@ class CrmDashboardTest extends TestCase
 
     public function test_entrega_la_estructura_que_consume_el_dashboard(): void
     {
+        config(['filesystems.contracted_capacity_mb' => '307000']);
         $user = User::factory()->create(['estado' => 1]);
 
         $this->actingAs($user)->getJson('/api/dashboard/crm')
             ->assertOk()
+            ->assertJsonPath('data.almacenamiento.bytes_contratados', 321912832000)
             ->assertJsonStructure(['data' => [
+                'almacenamiento' => ['bytes_utilizados', 'bytes_contratados'],
                 'distributed_orders' => ['series', 'total', 'trend', 'trend_status'],
                 'yearly_sales' => ['series', 'categories', 'total', 'trend', 'trend_status'],
                 'card_stats' => [

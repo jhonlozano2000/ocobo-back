@@ -10,6 +10,8 @@ return [
 
     'default' => env('FILESYSTEM_DISK', 'local'),
 
+    'contracted_capacity_mb' => env('ESPACIO_CONTRATADO'),
+
     /*
     |--------------------------------------------------------------------------
     | Filesystem Disks
