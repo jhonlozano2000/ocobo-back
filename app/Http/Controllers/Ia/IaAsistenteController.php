@@ -96,25 +96,28 @@ class IaAsistenteController extends Controller
 
         $resultado = $this->iaService->proyectarBorrador($datos, $user);
 
-        // Si el motor de IA se abstuvo por falta de precedentes suficientes
-        if (($resultado['estado'] ?? '') === 'ABSTENCION_SIN_PRECEDENTE') {
-            return $this->warningResponse(
-                'El asistente no encontró precedentes institucionales suficientes para responder automáticamente. Se recomienda proyección manual.',
-                $resultado
-            );
-        }
+        // Si ocurrió un error o el motor no pudo producir borrador alguno
+        if (! ($resultado['success'] ?? false) || empty($resultado['borrador_respuesta'])) {
+            if (($resultado['estado'] ?? '') === 'ABSTENCION_SIN_PRECEDENTE') {
+                return $this->warningResponse(
+                    'El asistente no encontró precedentes institucionales suficientes para responder automáticamente. Se recomienda proyección manual.',
+                    $resultado
+                );
+            }
 
-        // Si ocurrió un error en la llamada al motor
-        if (! ($resultado['success'] ?? false)) {
             return $this->warningResponse(
                 $resultado['error'] ?? 'No fue posible generar el borrador de respuesta.',
                 $resultado
             );
         }
 
+        $mensaje = ($resultado['estado'] ?? '') === 'SIN_PRECEDENTE'
+            ? 'Borrador institucional proyectado sin precedentes previos. Revise y verifique los datos antes de aprobar.'
+            : 'Borrador institucional generado exitosamente a partir de precedentes verificados.';
+
         return $this->successResponse(
             $resultado,
-            'Borrador institucional generado exitosamente a partir de precedentes verificados.'
+            $mensaje
         );
     }
 
