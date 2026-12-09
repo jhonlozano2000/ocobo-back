@@ -1,5 +1,7 @@
 <?php
 
+// @author Jhon Javer Lozano Arce | 2026-12-09
+
 namespace App\Services\Ia;
 
 use App\Models\Calidad\CalidadOrganigrama;
@@ -44,15 +46,15 @@ class IaAsistenteService
     ) {
         try {
             $this->baseUrl = rtrim($baseUrl ?? config('services.ia.url', 'http://127.0.0.1:8002'), '/');
-            $this->apiKey = $apiKey ?? config('services.ia.key', 'ocobo_ai_secret_key_2026_local');
-            $this->timeout = $timeout ?? (int) config('services.ia.timeout', 180);
+            $this->apiKey = $apiKey ?? config('services.ia.key', '');
+            $this->timeout = min(690, max(1, $timeout ?? (int) config('services.ia.job_timeout', 690)));
             $this->enabled = $enabled ?? (bool) config('services.ia.enabled', true);
             $this->model = $model ?? (string) config('services.ia.model', 'ocobo-asistente:latest');
             $this->modelFallback = $modelFallback ?? (string) config('services.ia.model_fallback', 'qwen2.5:7b-instruct-q4_K_M');
         } catch (\Throwable $e) {
             $this->baseUrl = rtrim($baseUrl ?? 'http://127.0.0.1:8002', '/');
-            $this->apiKey = $apiKey ?? 'ocobo_ai_secret_key_2026_local';
-            $this->timeout = $timeout ?? 180;
+            $this->apiKey = $apiKey ?? '';
+            $this->timeout = min(690, max(1, $timeout ?? 690));
             $this->enabled = $enabled ?? true;
             $this->model = $model ?? 'ocobo-asistente:latest';
             $this->modelFallback = $modelFallback ?? 'qwen2.5:7b-instruct-q4_K_M';
@@ -72,6 +74,7 @@ class IaAsistenteService
         }
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $this->apiKey,
                 'Accept' => 'application/json',
             ])->timeout(5)->get("{$this->baseUrl}/api/v1/rag/status");
@@ -139,6 +142,7 @@ class IaAsistenteService
 
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $this->apiKey,
                 'Accept' => 'application/json',
             ])->timeout(30)->post("{$this->baseUrl}/api/v1/rag/buscar-precedentes", $payload);
@@ -149,7 +153,6 @@ class IaAsistenteService
 
             Log::error('Fallo en búsqueda de precedentes IA', [
                 'status' => $response->status(),
-                'body' => $response->body(),
             ]);
 
             return [
@@ -225,9 +228,10 @@ class IaAsistenteService
 
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $this->apiKey,
                 'Accept' => 'application/json',
-            ])->timeout($this->timeout)->post("{$this->baseUrl}/api/v1/rag/proyectar-borrador", $payload);
+            ])->connectTimeout(5)->timeout($this->timeout)->post("{$this->baseUrl}/api/v1/rag/proyectar-borrador", $payload);
 
             if ($response->successful()) {
                 return $response->json();
@@ -235,7 +239,6 @@ class IaAsistenteService
 
             Log::error('Fallo en proyección de borrador IA', [
                 'status' => $response->status(),
-                'body' => $response->body(),
             ]);
 
             return [
@@ -324,13 +327,12 @@ class IaAsistenteService
             'stream' => false,
         ];
 
-        $timeoutControlado = min($this->timeout, 90);
-
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $this->apiKey,
                 'Accept' => 'application/json',
-            ])->timeout($timeoutControlado)->post("{$this->baseUrl}/v1/drafts/blank-document", $payload);
+            ])->connectTimeout(5)->timeout($this->timeout)->post("{$this->baseUrl}/v1/drafts/blank-document", $payload);
 
             if ($response->successful()) {
                 $json = $response->json();

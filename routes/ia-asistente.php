@@ -1,5 +1,7 @@
 <?php
 
+// @author Jhon Javer Lozano Arce | 2026-12-09
+
 use App\Http\Controllers\Ia\IaAsistenteController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,11 +22,13 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     // Búsqueda de precedentes institucionales en el índice RAG
     Route::post('/buscar-precedentes', [IaAsistenteController::class, 'buscarPrecedentes']);
 
-    // Proyección de borrador de respuesta oficial asistido por LLM (Síncrono)
-    Route::post('/proyectar-borrador', [IaAsistenteController::class, 'proyectarBorrador']);
+    // Proyección de borrador de respuesta oficial asistido por LLM (encolada)
+    Route::post('/proyectar-borrador', [IaAsistenteController::class, 'proyectarBorradorAsync']);
 
     // Proyección asíncrona con notificación en tiempo real vía Reverb (F2-03)
     Route::post('/proyectar-borrador-async', [IaAsistenteController::class, 'proyectarBorradorAsync']);
+
+    Route::get('/tareas/{id}', [IaAsistenteController::class, 'consultarTarea'])->whereUuid('id');
 
     // Historial y trazabilidad de auditoría ISO 27001
     Route::get('/auditoria', [IaAsistenteController::class, 'historialAuditoria']);

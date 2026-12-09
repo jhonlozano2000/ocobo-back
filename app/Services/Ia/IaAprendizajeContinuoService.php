@@ -1,5 +1,7 @@
 <?php
 
+// @author Jhon Javer Lozano Arce | 2026-12-09
+
 namespace App\Services\Ia;
 
 use App\Models\Ia\IaBorradorAuditoria;
@@ -343,11 +345,12 @@ class IaAprendizajeContinuoService
         }
 
         $baseUrl = rtrim(config('services.ia.url', 'http://127.0.0.1:8002'), '/');
-        $apiKey = config('services.ia.key', 'ocobo_ai_secret_key_2026_local');
+        $apiKey = config('services.ia.key', '');
         $timeout = (int) config('services.ia.timeout', 120);
 
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $apiKey,
                 'Accept' => 'application/json',
             ])->timeout($timeout)->post("{$baseUrl}/v1/rag/incremental-index", [
@@ -386,7 +389,6 @@ class IaAprendizajeContinuoService
 
             Log::error('Fallo en endpoint incremental-index de FastAPI', [
                 'status' => $response->status(),
-                'body' => $response->body(),
             ]);
 
             return [
@@ -536,6 +538,7 @@ class IaAprendizajeContinuoService
 
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $apiKey,
                 'Accept' => 'application/json',
             ])->timeout(30)->post("{$baseUrl}/v1/hitl/gate-promocion", [
@@ -557,7 +560,6 @@ class IaAprendizajeContinuoService
 
             Log::error('Error HTTP en Gate de Promoción FastAPI', [
                 'status' => $response->status(),
-                'body' => $response->body(),
             ]);
 
             return [
@@ -596,6 +598,7 @@ class IaAprendizajeContinuoService
 
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $apiKey,
                 'Accept' => 'application/json',
             ])->timeout(10)->post("{$baseUrl}/v1/hitl/rollback", [
@@ -646,6 +649,7 @@ class IaAprendizajeContinuoService
 
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $apiKey,
                 'Accept' => 'application/json',
             ])->timeout(5)->get("{$baseUrl}/v1/hitl/monitoreo-operativo");
@@ -766,6 +770,7 @@ class IaAprendizajeContinuoService
 
         try {
             $response = Http::withHeaders([
+                'X-Ocobo-Tenant' => config('services.ia.tenant'),
                 'X-Ocobo-AI-Key' => $apiKey,
                 'Accept' => 'application/json',
             ])->timeout(30)->post("{$baseUrl}/v1/hitl/auditoria-privacidad", [

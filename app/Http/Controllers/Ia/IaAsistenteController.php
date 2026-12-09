@@ -1,5 +1,7 @@
 <?php
 
+// @author Jhon Javer Lozano Arce | 2026-12-09
+
 namespace App\Http\Controllers\Ia;
 
 use App\Http\Controllers\Controller;
@@ -15,6 +17,8 @@ use App\Services\Ia\IaAsistenteService;
 use App\Services\Ia\IaDocumentoIntegracionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -89,64 +93,100 @@ class IaAsistenteController extends Controller
     /**
      * Proyecta un borrador formal de respuesta institucional a partir de un radicado.
      */
-    public function proyectarBorrador(ProyectarBorradorIaRequest $request): JsonResponse
-    {
-        $user = $request->user();
-        $datos = $request->validated();
-
-        $resultado = $this->iaService->proyectarBorrador($datos, $user);
-
-        // Si ocurrió un error o el motor no pudo producir borrador alguno
-        if (! ($resultado['success'] ?? false) || empty($resultado['borrador_respuesta'])) {
-            if (($resultado['estado'] ?? '') === 'ABSTENCION_SIN_PRECEDENTE') {
-                return $this->warningResponse(
-                    'El asistente no encontró precedentes institucionales suficientes para responder automáticamente. Se recomienda proyección manual.',
-                    $resultado
-                );
-            }
-
-            return $this->warningResponse(
-                $resultado['error'] ?? 'No fue posible generar el borrador de respuesta.',
-                $resultado
-            );
-        }
-
-        $mensaje = ($resultado['estado'] ?? '') === 'SIN_PRECEDENTE'
-            ? 'Borrador institucional proyectado sin precedentes previos. Revise y verifique los datos antes de aprobar.'
-            : 'Borrador institucional generado exitosamente a partir de precedentes verificados.';
-
-        return $this->successResponse(
-            $resultado,
-            $mensaje
-        );
-    }
-
-    /**
-     * Encola la proyección de borrador en segundo plano y notifica por Laravel Reverb (F2-03).
-     */
     public function proyectarBorradorAsync(ProyectarBorradorIaRequest $request): JsonResponse
     {
-        $user = $request->user();
-        $datos = $request->validated();
-        $jobId = (string) Str::uuid();
+        return $this->encolar($request, 'proyeccion');
+    }
 
-        ProyectarBorradorIaJob::dispatch(
-            $user->id,
-            $jobId,
-            $datos,
-            $request->ip(),
-            $request->userAgent()
-        );
+    /** Persiste la tarea y su mensaje en la misma transacción de la base institucional. */
+    private function encolar(Request $request, string $tipo): JsonResponse
+    {
+        $tenant = config('services.ia.tenant');
+        if (! preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D', $tenant) || strlen($tenant) > 63 || ! config('services.ia.key')) {
+            return $this->serverErrorResponse('Falta configurar el ámbito institucional de IA.');
+        }
+        $id = (string) Str::uuid();
+        $userId = $request->user()->id;
+        DB::transaction(function () use ($request, $tenant, $id, $userId, $tipo) {
+            DB::table('ia_tareas')->insert([
+                'id' => $id,
+                'tenant' => $tenant,
+                'user_id' => $userId,
+                'tipo' => $tipo,
+                'estado' => 'pendiente',
+                'progreso' => 10,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            ProyectarBorradorIaJob::dispatch(
+                $userId, $id, $request->validated(), $request->ip(), $request->userAgent(), $tipo, $tenant
+            );
+        });
 
-        return $this->successResponse(
-            [
-                'job_id' => $jobId,
-                'canal' => 'ia-asistente.'.$user->id,
-                'evento' => 'borrador.generado',
-                'estado' => 'PROCESANDO_EN_SEGUNDO_PLANO',
-            ],
-            'Proyección de borrador encolada exitosamente. Recibirá la notificación en tiempo real.'
-        );
+        return $this->successResponse([
+            'job_id' => $id,
+            'estado' => 'pendiente',
+            'status_canonico' => 'queued',
+            'progreso' => 10,
+            'tipo' => $tipo,
+        ], 'Borrador encolado.', 202);
+    }
+
+    /** Recupera el estado y el resultado únicamente para la sesión propietaria de esta instancia. */
+    public function consultarTarea(Request $request, string $id): JsonResponse
+    {
+        $tarea = DB::table('ia_tareas')->where('id', $id)
+            ->where('tenant', config('services.ia.tenant'))->where('user_id', $request->user()->id)->first();
+        if (! $tarea) {
+            return $this->notFoundResponse('Tarea de IA no encontrada.');
+        }
+
+        $estado = $tarea->estado;
+        $progreso = (int) ($tarea->progreso ?? match ($estado) {
+            'pendiente' => 10,
+            'procesando' => 50,
+            default => 100,
+        });
+        $errorMensaje = $tarea->error_mensaje ?? null;
+
+        // Expiración segura para tareas huérfanas que superen la ventana máxima de reserva (780 s)
+        if (in_array($estado, ['pendiente', 'procesando'], true)
+            && $tarea->created_at !== null
+            && now()->diffInSeconds(Carbon::parse($tarea->created_at), true) > 780) {
+            $estado = 'timed_out';
+            $progreso = 100;
+            $errorMensaje = 'Tiempo máximo de espera excedido en la cola de IA.';
+            DB::table('ia_tareas')->where('id', $id)
+                ->whereIn('estado', ['pendiente', 'procesando'])
+                ->update([
+                    'estado' => $estado,
+                    'progreso' => 100,
+                    'ejecucion' => null,
+                    'finalizado_at' => now(),
+                    'error_mensaje' => $errorMensaje,
+                    'updated_at' => now(),
+                ]);
+        }
+
+        $statusCanonico = match ($estado) {
+            'pendiente' => 'queued',
+            'procesando' => 'processing',
+            'completado' => 'completed',
+            'timed_out' => 'timed_out',
+            default => 'failed',
+        };
+
+        return $this->successResponse([
+            'job_id' => $id,
+            'estado' => $estado,
+            'status_canonico' => $statusCanonico,
+            'progreso' => $progreso,
+            'tipo' => $tarea->tipo ?? 'proyeccion',
+            'tiempo_cola_ms' => $tarea->tiempo_cola_ms !== null ? (int) $tarea->tiempo_cola_ms : null,
+            'tiempo_ejecucion_ms' => $tarea->tiempo_ejecucion_ms !== null ? (int) $tarea->tiempo_ejecucion_ms : null,
+            'error_mensaje' => $errorMensaje,
+            'resultado' => $tarea->resultado === null ? null : decrypt($tarea->resultado),
+        ], 'Estado de la tarea.')->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -241,35 +281,7 @@ class IaAsistenteController extends Controller
      */
     public function sugerirDocumentoBlanco(SugerirDocumentoBlancoRequest $request): JsonResponse
     {
-        $user = $request->user();
-        $datos = $request->validated();
-
-        $resultado = $this->iaService->sugerirDocumentoBlanco($datos, $user);
-
-        if (! ($resultado['success'] ?? false)) {
-            return $this->warningResponse(
-                $resultado['error'] ?? 'No fue posible sugerir el borrador inicial para el documento en blanco.',
-                $resultado
-            );
-        }
-
-        $contexto = $resultado['contexto_funcionario'] ?? [];
-        unset($resultado['contexto_funcionario']);
-
-        $auditoriaId = $this->iaService->registrarAuditoriaBorradorBlanco(
-            $datos,
-            array_merge($resultado, ['contexto_funcionario' => $contexto]),
-            $user,
-            $request->ip(),
-            $request->userAgent()
-        );
-
-        $resultado['auditoria_id'] = $auditoriaId;
-
-        return $this->successResponse(
-            $resultado,
-            'Borrador inicial sugerido exitosamente para el documento en blanco.'
-        );
+        return $this->encolar($request, 'documento_blanco');
     }
 
     /**

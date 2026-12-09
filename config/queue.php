@@ -1,5 +1,7 @@
 <?php
 
+// @author Jhon Javer Lozano Arce | 2026-12-09
+
 return [
 
     /*
@@ -32,6 +34,14 @@ return [
 
         'sync' => [
             'driver' => 'sync',
+        ],
+
+        'ia' => [
+            'driver' => 'database',
+            'table' => 'ia_jobs',
+            'queue' => 'ia-'.env('IA_TENANT', ''),
+            'retry_after' => 780,
+            'after_commit' => false,
         ],
 
         'database' => [

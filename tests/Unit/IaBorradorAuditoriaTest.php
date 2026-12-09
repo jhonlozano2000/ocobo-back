@@ -1,5 +1,7 @@
 <?php
 
+// @author Jhon Javer Lozano Arce | 2026-12-09
+
 namespace Tests\Unit;
 
 use App\Events\Ia\BorradorIaGenerado;
@@ -80,7 +82,7 @@ class IaBorradorAuditoriaTest extends TestCase
         $this->assertSame('uuid-job-789', $job->jobId);
         $this->assertSame('RAD-2026-999', $job->datos['id_radicado']);
         $this->assertTrue($job->datos['flag_hc']);
-        $this->assertSame(300, $job->timeout);
+        $this->assertSame(720, $job->timeout);
         $this->assertSame(2, $job->tries);
     }
 }
