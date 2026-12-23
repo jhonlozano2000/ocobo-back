@@ -118,6 +118,12 @@ class OfiArchivoTransferenciaController extends Controller
                 return $this->warningResponse('Quien registró la transferencia no puede aprobarla ni rechazarla');
             }
 
+            if ($request->estado === 'aprobada' && ! $transferencia->expediente->trdRetencion()) {
+                DB::rollBack();
+
+                return $this->warningResponse('El expediente requiere una instantánea TRD validada para transferirse');
+            }
+
             $transferencia->update([
                 'estado' => $request->estado,
                 'observaciones' => $request->observaciones,
@@ -293,6 +299,7 @@ class OfiArchivoTransferenciaController extends Controller
      */
     private function filtrarTransferencias(Builder $query, Request $request): void
     {
+        $query->whereHas('expediente', fn ($exp) => $exp->segunReserva($request->user()));
         if ($request->filled('tipo')) {
             $query->where('tipo', $request->tipo);
         }
@@ -312,6 +319,7 @@ class OfiArchivoTransferenciaController extends Controller
 
     private function filtrarEliminaciones(Builder $query, Request $request): void
     {
+        $query->whereHas('expediente', fn ($exp) => $exp->segunReserva($request->user()));
         if ($request->filled('search')) {
             $search = $request->search;
             $query->whereHas('expediente', fn ($e) => $e->where('numero_expediente', 'like', "%{$search}%")

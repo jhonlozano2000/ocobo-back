@@ -107,6 +107,10 @@ class DisposicionFinalService
     public function motivoNoPuede(OfiArchivoExpediente $expediente, string $destino): ?string
     {
         $trd = $expediente->trdRetencion();
+        if (! $trd) {
+            return 'El expediente requiere una instantánea TRD validada para aplicar su disposición final';
+        }
+
         $disposicion = $this->disposicion($expediente, $trd);
         if ($disposicion === 'S' && $expediente->destino_disposicion === null) {
             return 'Su disposición es selección y aún no se ha confirmado la selección de su serie';
@@ -181,12 +185,14 @@ class DisposicionFinalService
     public function pendientesDeSeleccion(): Collection
     {
         return $this->poblacionSeleccion()
-            ->groupBy(fn (OfiArchivoExpediente $e) => $e->trdRetencion()->id)
-            ->map(function (Collection $expedientes, $trdId) {
+            ->groupBy(fn (OfiArchivoExpediente $e) => $this->claveRegla($e->trdRetencion()))
+            ->map(function (Collection $expedientes, string $regla) {
                 $trd = $expedientes->first()->trdRetencion();
 
                 return [
-                    'trd_id' => (int) $trdId,
+                    'trd_id' => (int) $trd->id,
+                    'regla' => $regla,
+                    'version_id' => $trd->version_id,
                     'cod' => $trd->cod,
                     'nom' => $trd->nom,
                     'dependencia' => trim($expedientes->first()->dependencia_cod.' '.$expedientes->first()->dependencia_nom),
@@ -199,28 +205,25 @@ class DisposicionFinalService
     }
 
     /**
-     * Propone el lote de selección de una serie o subserie con todos sus expedientes pendientes.
+     * Propone una muestra entre expedientes regidos por la misma regla histórica.
      */
-    public function proponer(int $trdId, User $usuario): OfiArchivoSeleccionLote
+    public function proponer(int $trdId, User $usuario, ?string $regla = null): OfiArchivoSeleccionLote
     {
-        return DB::transaction(function () use ($trdId, $usuario) {
-            $poblacion = $this->poblacionSeleccion($trdId, true)
-                ->sortBy(fn (OfiArchivoExpediente $e) => [$e->fecha_cierre?->timestamp, $e->id])->values();
-            if ($poblacion->isEmpty()) {
-                throw ValidationException::withMessages(['trd_id' => 'La serie no tiene expedientes de selección pendientes']);
+        return DB::transaction(function () use ($trdId, $usuario, $regla) {
+            $grupos = $this->poblacionSeleccion($trdId, true)
+                ->groupBy(fn (OfiArchivoExpediente $e) => $this->claveRegla($e->trdRetencion()));
+            if ($regla === null && $grupos->count() > 1) {
+                throw ValidationException::withMessages(['regla' => 'Seleccione la regla histórica de la TRD para esta muestra.']);
             }
+            $grupo = $regla === null ? $grupos->first() : $grupos->get($regla);
+            if (! $grupo) {
+                throw ValidationException::withMessages(['trd_id' => 'No quedan expedientes pendientes para la selección solicitada.']);
+            }
+            $poblacion = $grupo->sortBy(fn (OfiArchivoExpediente $e) => [$e->fecha_cierre?->timestamp, $e->id])->values();
 
             $trd = $poblacion->first()->trdRetencion();
             $metodo = $trd->metodo_seleccion ?: 'cualitativo';
-            $total = $poblacion->count();
             $semilla = $metodo === 'aleatorio' ? random_int(1, 2_147_483_647) : null;
-            $propuestos = match ($metodo) {
-                // La semilla queda en el lote: con ella se reproduce la misma muestra
-                'aleatorio' => array_slice((new Randomizer(new Mt19937($semilla)))->shuffleArray(range(1, $total)), 0,
-                    max(1, (int) ceil($total * (int) $trd->porcentaje_seleccion / 100))),
-                'sistematico' => array_values(array_filter(range(1, $total), fn ($n) => ($n - 1) % max(2, (int) $trd->intervalo_seleccion) === 0)),
-                default => [],
-            };
 
             $lote = OfiArchivoSeleccionLote::create([
                 'codigo' => $this->siguienteCodigo(now()),
@@ -234,8 +237,9 @@ class DisposicionFinalService
                 'estado' => OfiArchivoSeleccionLote::PROPUESTA,
                 'user_id' => $usuario->id,
             ]);
+            $propuestos = $this->muestra($lote, $poblacion->count());
             foreach ($poblacion as $i => $expediente) {
-                $propuesto = in_array($i + 1, $propuestos, true);
+                $propuesto = isset($propuestos[$i + 1]);
                 OfiArchivoSeleccionItem::create([
                     'lote_id' => $lote->id,
                     'expediente_id' => $expediente->id,
@@ -251,11 +255,13 @@ class DisposicionFinalService
 
     public function ajustar(OfiArchivoSeleccionLote $lote, int $itemId, bool $seleccionado): OfiArchivoSeleccionItem
     {
-        $this->asegurarPropuesta($lote);
-        $item = $lote->items()->whereKey($itemId)->firstOrFail();
-        $item->update(['seleccionado' => $seleccionado]);
+        return DB::transaction(function () use ($lote, $itemId, $seleccionado) {
+            $lote = $this->bloquearPropuesta($lote);
+            $item = $lote->items()->whereKey($itemId)->firstOrFail();
+            $item->update(['seleccionado' => $seleccionado]);
 
-        return $item;
+            return $item;
+        });
     }
 
     /**
@@ -264,10 +270,11 @@ class DisposicionFinalService
     public function confirmar(OfiArchivoSeleccionLote $lote, ?string $justificacion, User $usuario): OfiArchivoSeleccionLote
     {
         return DB::transaction(function () use ($lote, $justificacion, $usuario) {
-            $lote = OfiArchivoSeleccionLote::lockForUpdate()->findOrFail($lote->id);
-            $this->asegurarPropuesta($lote);
+            $lote = $this->bloquearPropuesta($lote);
 
-            $items = $lote->items()->with('expediente')->get();
+            $items = $lote->items()->with(['expediente' => fn ($query) => $query->lockForUpdate()])->get();
+            $muestra = $this->muestra($lote, $items->count());
+            $versionId = $items->first()?->expediente?->trdRetencion()?->version_id;
             $cambios = $items->filter(fn (OfiArchivoSeleccionItem $i) => $i->propuesto !== $i->seleccionado)->count();
             $justificacion = trim((string) $justificacion);
             if (($lote->metodo === 'cualitativo' || $cambios > 0) && mb_strlen($justificacion) < self::MIN_JUSTIFICACION) {
@@ -276,8 +283,16 @@ class DisposicionFinalService
                     : "Explique por qué cambió {$cambios} expediente(s) de la propuesta (al menos ".self::MIN_JUSTIFICACION.' caracteres)']);
             }
 
-            foreach ($items as $item) {
+            foreach ($items as $posicion => $item) {
                 $expediente = $item->expediente;
+                $trd = $expediente->trdRetencion();
+                if ($this->disposicion($expediente, $trd) !== 'S' || (int) $trd->id !== (int) $lote->trd_id
+                    || $trd->version_id != $versionId || ($trd->metodo_seleccion ?: 'cualitativo') !== $lote->metodo
+                    || ($lote->metodo === 'aleatorio' && $trd->porcentaje_seleccion !== $lote->porcentaje)
+                    || ($lote->metodo === 'sistematico' && $trd->intervalo_seleccion !== $lote->intervalo)
+                    || $item->orden !== $posicion + 1 || $item->propuesto !== isset($muestra[$item->orden])) {
+                    throw ValidationException::withMessages(['lote' => 'La propuesta no coincide con la regla histórica de todos sus expedientes. Anule la propuesta y genere una nueva.']);
+                }
                 if ($expediente->estado !== 'en_disposicion' || $expediente->destino_disposicion !== null) {
                     throw ValidationException::withMessages(['lote' => "El expediente {$expediente->numero_expediente} ya no está pendiente de selección"]);
                 }
@@ -306,10 +321,12 @@ class DisposicionFinalService
     /** Descarta una propuesta para volver a proponer; sus expedientes siguen pendientes. */
     public function anular(OfiArchivoSeleccionLote $lote): OfiArchivoSeleccionLote
     {
-        $this->asegurarPropuesta($lote);
-        $lote->update(['estado' => OfiArchivoSeleccionLote::ANULADA]);
+        return DB::transaction(function () use ($lote) {
+            $lote = $this->bloquearPropuesta($lote);
+            $lote->update(['estado' => OfiArchivoSeleccionLote::ANULADA]);
 
-        return $lote;
+            return $lote;
+        });
     }
 
     /**
@@ -418,11 +435,45 @@ class DisposicionFinalService
         })->values();
     }
 
-    private function asegurarPropuesta(OfiArchivoSeleccionLote $lote): void
+    private function claveRegla(ClasificacionDocumentalTRD $trd): string
     {
+        $metodo = $trd->metodo_seleccion ?: 'cualitativo';
+
+        return implode(':', [$trd->id, $trd->version_id, $metodo, match ($metodo) {
+            'aleatorio' => $trd->porcentaje_seleccion,
+            'sistematico' => $trd->intervalo_seleccion,
+            default => null,
+        }]);
+    }
+
+    private function muestra(OfiArchivoSeleccionLote $lote, int $total): array
+    {
+        if ($total === 0) {
+            throw ValidationException::withMessages(['lote' => 'El lote no contiene expedientes.']);
+        }
+        $ordenes = range(1, $total);
+        $seleccion = match ($lote->metodo) {
+            'aleatorio' => $lote->semilla !== null && $lote->porcentaje >= 1 && $lote->porcentaje <= 100
+                ? array_slice((new Randomizer(new Mt19937($lote->semilla)))->shuffleArray($ordenes), 0, (int) ceil($total * $lote->porcentaje / 100))
+                : throw ValidationException::withMessages(['lote' => 'La muestra aleatoria requiere una semilla y un porcentaje entre 1 y 100.']),
+            'sistematico' => $lote->intervalo >= 2 && $lote->intervalo <= 1000
+                ? array_filter($ordenes, fn ($n) => ($n - 1) % $lote->intervalo === 0)
+                : throw ValidationException::withMessages(['lote' => 'El intervalo de selección debe estar entre 2 y 1000.']),
+            'cualitativo' => [],
+            default => throw ValidationException::withMessages(['lote' => 'El método de selección de la TRD no es válido.']),
+        };
+
+        return array_flip($seleccion);
+    }
+
+    private function bloquearPropuesta(OfiArchivoSeleccionLote $lote): OfiArchivoSeleccionLote
+    {
+        $lote = OfiArchivoSeleccionLote::lockForUpdate()->findOrFail($lote->id);
         if ($lote->estado !== OfiArchivoSeleccionLote::PROPUESTA) {
             throw ValidationException::withMessages(['lote' => "La selección {$lote->codigo} ya fue {$lote->estado}"]);
         }
+
+        return $lote;
     }
 
     private function siguienteCodigo(Carbon $fecha): string

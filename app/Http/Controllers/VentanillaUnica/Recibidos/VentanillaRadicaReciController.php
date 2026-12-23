@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\VentanillaUnica\Recibidos;
 
+use App\Events\VentanillaUnica\RadicadoRecibidoCreado;
 use App\Helpers\AcuseReciboHelper;
 use App\Helpers\MailConfigHelper;
 use App\Http\Controllers\Controller;
@@ -11,7 +12,6 @@ use App\Http\Resources\VentanillaUnica\PqrsResource;
 use App\Http\Traits\ApiResponseTrait;
 use App\Models\Calidad\CalidadOrganigrama;
 use App\Models\ClasificacionDocumental\ClasificacionDocumentalTRD;
-use App\Models\Configuracion\ConfigVarias;
 use App\Models\User;
 use App\Models\VentanillaUnica\Recibidos\VentanillaRadicaHistorialNotificacion;
 use App\Models\VentanillaUnica\Recibidos\VentanillaRadicaReci;
@@ -427,8 +427,23 @@ class VentanillaRadicaReciController extends Controller
 
             $radicado->load(['archivos', 'clasificacionDocumental', 'tercero', 'medioRecepcion']);
 
-            // El radicado ya tiene número oficial: estos efectos no pueden degradar la respuesta.
-            $this->notificarYAuditarCreacion($radicado);
+            // El radicado ya tiene número oficial e inmodificable: los efectos accesorios (acuse,
+            // historial, auditoría) van en listeners y el guardia vive aquí, en el sitio del
+            // despacho, para que cubra también a cualquier listener que se agregue después. Un 500
+            // a esta altura llevaría al funcionario de ventanilla a radicar de nuevo y el documento
+            // quedaría con dos consecutivos oficiales.
+            try {
+                RadicadoRecibidoCreado::dispatch($radicado, auth()->id());
+            } catch (\Throwable $e) {
+                \Log::error('Radicado creado; fallaron los efectos posteriores al commit', [
+                    'radicado_id' => $radicado->id,
+                    'num_radicado' => $radicado->num_radicado,
+                    'error' => $e->getMessage(),
+                    'file' => $e->getFile(),
+                    'line' => $e->getLine(),
+                    'user_id' => auth()->id(),
+                ]);
+            }
 
             $responseData = [
                 'radicado' => $radicado,
@@ -464,43 +479,6 @@ class VentanillaRadicaReciController extends Controller
                 $e->getMessage(),
                 500
             );
-        }
-    }
-
-    /**
-     * Efectos posteriores al commit de la radicación: acuse de recibo al remitente, registro del
-     * acuse en el historial y auditoría.
-     *
-     * El radicado ya consumió el consecutivo oficial y es inmodificable, así que un fallo aquí se
-     * registra en log pero jamás convierte la radicación en un error: un 500 llevaría al funcionario
-     * de ventanilla a radicar de nuevo y el documento quedaría con dos números oficiales.
-     */
-    private function notificarYAuditarCreacion(VentanillaRadicaReci $radicado): void
-    {
-        try {
-            // Un solo acuse de recibo al remitente (con adjuntos según configuración)
-            $conAdjuntos = ConfigVarias::getNotificarRadicadoAlTercero();
-
-            if (AcuseReciboHelper::enviar($radicado, 'recibida', $conAdjuntos)) {
-                VentanillaRadicaHistorialNotificacion::create([
-                    'radicado_id' => $radicado->id,
-                    'tipo' => 'acuse',
-                    'destinatarios' => [$radicado->tercero?->email],
-                    'total_enviados' => 1,
-                    'user_id' => auth()->id(),
-                ]);
-            }
-
-            $this->auditVentanilla($radicado, 'created', $radicado->num_radicado);
-        } catch (\Throwable $e) {
-            \Log::error('Radicado creado; fallaron los efectos posteriores al commit', [
-                'radicado_id' => $radicado->id,
-                'num_radicado' => $radicado->num_radicado,
-                'error' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-                'user_id' => auth()->id(),
-            ]);
         }
     }
 

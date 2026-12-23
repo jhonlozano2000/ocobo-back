@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\OfiArchivo;
 
+use App\Models\OfiArchivo\OfiArchivoExpediente;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -11,7 +12,8 @@ class UpdateExpedienteRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return ! in_array($this->input('nivel_acceso'), OfiArchivoExpediente::NIVELES_RESTRINGIDOS, true)
+            || $this->user()->checkPermissionTo(OfiArchivoExpediente::PERMISO_VER_RESERVADOS);
     }
 
     public function rules(): array

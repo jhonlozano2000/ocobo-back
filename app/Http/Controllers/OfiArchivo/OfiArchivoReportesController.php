@@ -46,9 +46,9 @@ class OfiArchivoReportesController extends Controller
             ]);
 
             $reporte = match ($tipo) {
-                'expedientes' => $this->reportesService->expedientes($filtros),
-                'prestamos' => $this->reportesService->prestamos($filtros),
-                'transferencias' => $this->reportesService->transferencias($filtros),
+                'expedientes' => $this->reportesService->expedientes($filtros, $request->user()),
+                'prestamos' => $this->reportesService->prestamos($filtros, $request->user()),
+                'transferencias' => $this->reportesService->transferencias($filtros, $request->user()),
                 default => null,
             };
 
@@ -84,9 +84,9 @@ class OfiArchivoReportesController extends Controller
         ]);
 
         $reporte = match ($tipo) {
-            'expedientes' => $this->reportesService->expedientes($filtros),
-            'prestamos' => $this->reportesService->prestamos($filtros),
-            'transferencias' => $this->reportesService->transferencias($filtros),
+            'expedientes' => $this->reportesService->expedientes($filtros, $request->user()),
+            'prestamos' => $this->reportesService->prestamos($filtros, $request->user()),
+            'transferencias' => $this->reportesService->transferencias($filtros, $request->user()),
             default => null,
         };
 

@@ -78,9 +78,9 @@ class OfiArchivoDisposicionController extends Controller
 
     public function proponer(Request $request): JsonResponse
     {
-        $datos = $request->validate(['trd_id' => 'required|integer']);
+        $datos = $request->validate(['trd_id' => 'required|integer', 'regla' => 'nullable|string|max:100']);
 
-        $lote = $this->disposicion->proponer((int) $datos['trd_id'], $request->user());
+        $lote = $this->disposicion->proponer((int) $datos['trd_id'], $request->user(), $datos['regla'] ?? null);
 
         return $this->createdResponse($this->cargar($lote), "Propuesta {$lote->codigo} creada");
     }

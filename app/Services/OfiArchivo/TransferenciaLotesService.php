@@ -57,12 +57,15 @@ class TransferenciaLotesService
     {
         // B21: antes de transferir se verifican todos los folios. Va fuera de la transacción para
         // que las revisiones y los incidentes queden aunque el envío se rechace.
-        $integridad = $this->integridad->verificarParaTransferencia(OfiArchivoExpediente::whereIn('id', $datos['expediente_ids'])
+        $seleccion = OfiArchivoExpediente::segunReserva($envia)->whereIn('id', $datos['expediente_ids']);
+        abort_unless((clone $seleccion)->count() === count($datos['expediente_ids']), 404);
+        $integridad = $this->integridad->verificarParaTransferencia((clone $seleccion)
             ->where('dependencia_id', $datos['dependencia_id'])->pluck('id')->all(), $envia);
 
         return DB::transaction(function () use ($datos, $envia, $integridad) {
-            $expedientes = OfiArchivoExpediente::with(['serieTrd', 'subserieTrd'])
+            $expedientes = OfiArchivoExpediente::segunReserva($envia)->with(['serieTrd', 'subserieTrd'])
                 ->whereIn('id', $datos['expediente_ids'])->orderBy('id')->lockForUpdate()->get();
+            abort_unless($expedientes->count() === count($datos['expediente_ids']), 404);
 
             $errores = [];
             foreach ($expedientes as $expediente) {
@@ -159,6 +162,10 @@ class TransferenciaLotesService
             }
 
             foreach ($items as $item) {
+                if ($recibido && ! $item->expediente->trdRetencion()) {
+                    throw ValidationException::withMessages(['items' => "El expediente {$item->expediente->numero_expediente} requiere una instantánea TRD validada"]);
+                }
+
                 $item->update([
                     'estado' => $recibido ? 'aprobada' : 'rechazada',
                     'cotejo' => $cotejo[$item->id]['conforme'] ? 'conforme' : 'no_conforme',
@@ -204,7 +211,7 @@ class TransferenciaLotesService
 
         $trd = $expediente->trdRetencion();
         if (! $trd) {
-            return 'No tiene serie/subserie TRD asociada';
+            return 'El expediente requiere una instantánea TRD validada para transferirse';
         }
 
         if ($tipo === 'primaria') {

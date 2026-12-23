@@ -8,11 +8,13 @@ use App\Models\OfiArchivo\OfiArchivoExpedienteIndice;
 use App\Models\OfiArchivo\OfiArchivoExpedienteIndiceVersion;
 use App\Models\User;
 use App\Services\Firma\TsaService;
+use App\Services\ReportesExportService;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
-use setasign\Fpdi\Fpdi;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Índice electrónico del expediente (Acuerdo 003 de 2015 AGN).
@@ -101,7 +103,7 @@ class IndiceExpedienteService
 
     /**
      * Recorre la cadena del índice: cada fila debe enlazar con la anterior, conservar su huella
-     * y la del archivo del folio, y todo folio del expediente debe tener su fila.
+     * y la del archivo del folio. Cada documento debe tener una fila con el mismo estado de retiro.
      *
      * @return array{disponible: bool, integra: ?bool, total: int, hash_final: ?string, errores: list<array{numero_folio: ?int, motivo: string}>}
      */
@@ -126,8 +128,15 @@ class IndiceExpedienteService
             $doc = $documentos->get($fila->documento_id);
             if (! $doc) {
                 $errores[] = ['numero_folio' => $fila->numero_folio, 'motivo' => 'El documento del folio ya no existe'];
-            } elseif ($fila->hash_sha256 !== $this->hashDocumento($doc)) {
-                $errores[] = ['numero_folio' => $fila->numero_folio, 'motivo' => 'La huella del documento no coincide con la del índice'];
+            } else {
+                if ($doc->activo !== ($fila->anulado_en === null)) {
+                    $errores[] = ['numero_folio' => $fila->numero_folio, 'motivo' => $doc->activo
+                        ? 'El documento está activo, pero figura retirado en el índice'
+                        : 'El documento está retirado, pero figura activo en el índice'];
+                }
+                if ($fila->hash_sha256 !== $this->hashDocumento($doc)) {
+                    $errores[] = ['numero_folio' => $fila->numero_folio, 'motivo' => 'La huella del documento no coincide con la del índice'];
+                }
             }
             $anterior = $fila->hash_cadena;
         }
@@ -153,14 +162,21 @@ class IndiceExpedienteService
      */
     public function versionar(OfiArchivoExpediente $expediente, User $firmante, string $motivo = 'cierre'): OfiArchivoExpedienteIndiceVersion
     {
+        $cadena = $this->verificarCadena($expediente);
+        if (! $cadena['disponible'] || ! Schema::hasTable('ofi_archivo_expediente_indice_versiones')) {
+            throw ValidationException::withMessages(['indice' => 'No se puede firmar: el índice electrónico o su registro de versiones no está disponible.']);
+        }
+        if (! $cadena['integra']) {
+            $error = $cadena['errores'][0];
+            throw ValidationException::withMessages(['indice' => "No se puede firmar el índice. Folio {$error['numero_folio']}: {$error['motivo']}."]);
+        }
+
         $firma = [
             'version' => (int) OfiArchivoExpedienteIndiceVersion::where('expediente_id', $expediente->id)->max('version') + 1,
             'firmante' => trim($firmante->nombres.' '.$firmante->apellidos) ?: 'Usuario #'.$firmante->id,
             'firmado_en' => now()->startOfSecond(),
             'codigo' => self::codigoVerificacion(),
         ];
-        $cadena = $this->verificarCadena($expediente);
-
         $xml = $this->xml($expediente, $firma);
         $pdf = $this->pdf($expediente, $firma);
 
@@ -229,6 +245,7 @@ class IndiceExpedienteService
         return $expediente->documentos()->with('documentable')->orderBy('numero_folio')->get()
             ->map(fn (OfiArchivoExpedienteDocumento $doc) => [
                 'numero_folio' => (int) $doc->numero_folio,
+                'fecha_documento' => $doc->fecha_documento,
                 'fecha_incorporacion' => $doc->fecha_incorporacion?->toDateTimeString(),
                 'tipo_documental' => $doc->tipo_documental,
                 'origen' => $this->origen($doc),
@@ -242,7 +259,11 @@ class IndiceExpedienteService
     /** Hash SHA-256 del índice; es el valor que se sella en `hash_indice` al cerrar. */
     public function hash(Collection $filas): string
     {
-        return hash('sha256', json_encode($filas->all(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        // Conserva el formato del hash de cierre. La fecha documental queda cubierta
+        // por las huellas del PDF y XML versionados.
+        $datos = $filas->map(fn (array $fila) => Arr::except($fila, ['fecha_documento']));
+
+        return hash('sha256', json_encode($datos->all(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
     /**
@@ -251,79 +272,62 @@ class IndiceExpedienteService
     public function pdf(OfiArchivoExpediente $expediente, ?array $firma = null): string
     {
         $filas = $this->filas($expediente);
-        $txt = fn (?string $s) => mb_convert_encoding((string) $s, 'ISO-8859-1', 'UTF-8');
-
-        $pdf = new Fpdi;
-        $pdf->AddPage('L');
-        $pdf->SetFont('Arial', 'B', 14);
-        $pdf->Cell(0, 10, $txt('ÍNDICE ELECTRÓNICO DE EXPEDIENTE - SGDEA OCOBO'), 0, 1, 'C');
-        $pdf->SetFont('Arial', '', 10);
-        $pdf->Cell(0, 7, $txt('Dependencia: '.($expediente->dependencia_nom ?? $expediente->dependencia?->nom_organico)), 0, 1);
-        $pdf->Cell(0, 7, $txt('Serie/Subserie: '.$expediente->serieTrd?->nom), 0, 1);
-        $pdf->Cell(0, 7, $txt("No. Expediente: {$expediente->numero_expediente} | Nombre: {$expediente->nombre_expediente}"), 0, 1);
-        $pdf->Cell(0, 7, $txt('Fecha de apertura: '.$expediente->fecha_apertura?->format('Y-m-d')
-            .' | Estado: '.$expediente->estado
-            .($expediente->fecha_cierre ? ' | Fecha de cierre: '.$expediente->fecha_cierre->format('Y-m-d') : '')), 0, 1);
-        $pdf->Ln(4);
-
-        $pdf->SetFont('Arial', 'B', 9);
-        $pdf->SetFillColor(230, 230, 230);
-        $pdf->Cell(14, 8, 'Folio', 1, 0, 'C', true);
-        $pdf->Cell(30, 8, $txt('Fecha incorp.'), 1, 0, 'C', true);
-        $pdf->Cell(55, 8, 'Origen', 1, 0, 'C', true);
-        $pdf->Cell(66, 8, 'Asunto / Detalle', 1, 0, 'C', true);
-        $pdf->Cell(20, 8, 'Estado', 1, 0, 'C', true);
-        $pdf->Cell(92, 8, 'Huella digital (SHA-256)', 1, 1, 'C', true);
-
-        foreach ($filas as $fila) {
-            $pdf->SetFont('Arial', '', 8);
-            $pdf->SetTextColor($fila['activo'] ? 0 : 150);
-            $pdf->Cell(14, 8, (string) $fila['numero_folio'], 1, 0, 'C');
-            $pdf->Cell(30, 8, substr((string) $fila['fecha_incorporacion'], 0, 10), 1, 0, 'C');
-            $pdf->Cell(55, 8, $txt(mb_substr($fila['origen'], 0, 34)), 1, 0, 'L');
-            $pdf->Cell(66, 8, $txt(mb_substr((string) $fila['asunto'] ?: 'Sin asunto', 0, 42)), 1, 0, 'L');
-            $pdf->Cell(20, 8, $fila['activo'] ? 'Activo' : 'Retirado', 1, 0, 'C');
-            $pdf->SetFont('Courier', '', 6.5);
-            $pdf->Cell(92, 8, $fila['hash_sha256'] ?? 'Sin hash registrado', 1, 1, 'L');
-        }
-        $pdf->SetTextColor(0);
-
-        $pdf->Ln(6);
-        $pdf->SetFont('Arial', '', 8);
         $hashActual = $this->hash($filas);
-        $pdf->Cell(0, 5, $txt('Hash del índice (SHA-256): ').$hashActual, 0, 1);
+        $detalles = ['Hash del índice (SHA-256)' => $hashActual];
+
         if ($expediente->hash_indice) {
-            $coincide = hash_equals($expediente->hash_indice, $hashActual);
-            $pdf->Cell(0, 5, $txt('Hash sellado al cierre: ').$expediente->hash_indice, 0, 1);
-            $pdf->SetFont('Arial', 'B', 8);
-            $pdf->Cell(0, 5, $txt($coincide
-                ? 'Verificación: el índice coincide con el sellado al cierre.'
-                : 'Verificación: el índice NO coincide con el sellado al cierre.'), 0, 1);
+            $detalles['Hash sellado al cierre'] = $expediente->hash_indice;
+            $detalles['Verificación'] = hash_equals($expediente->hash_indice, $hashActual)
+                ? 'El índice coincide con el sellado al cierre.'
+                : 'El índice NO coincide con el sellado al cierre.';
         }
+
         if ($hoja = $this->referenciaHojaControl($expediente)) {
-            $pdf->SetFont('Arial', 'I', 8);
-            $pdf->Cell(0, 5, $txt("Expediente híbrido: los documentos físicos se relacionan en la hoja de control ({$hoja['folios']} folios en {$hoja['tomos']} tomo(s)), firmada en el mismo cierre."), 0, 1);
+            $detalles['Expediente híbrido'] = "Documentos físicos relacionados en la hoja de control: {$hoja['folios']} folios en {$hoja['tomos']} tomo(s), firmada en el mismo cierre.";
         }
+
         $cadena = $this->verificarCadena($expediente);
         if ($cadena['disponible']) {
-            $pdf->SetFont('Arial', '', 8);
-            $pdf->Cell(0, 5, $txt('Cadena de integridad del índice: '.($cadena['integra']
-                ? 'íntegra ('.$cadena['total'].' folios), huella final '.$cadena['hash_final']
-                : 'ALTERADA en '.count($cadena['errores']).' punto(s)')), 0, 1);
+            $detalles['Cadena de integridad'] = $cadena['integra']
+                ? "Íntegra ({$cadena['total']} folios), huella final {$cadena['hash_final']}"
+                : 'ALTERADA en '.count($cadena['errores']).' punto(s).';
         }
-        if ($firma) {
-            $pdf->Ln(2);
-            $pdf->SetFont('Arial', 'B', 8);
-            $pdf->Cell(0, 5, $txt("Firmado electrónicamente por {$firma['firmante']} el ".$firma['firmado_en']->format('Y-m-d H:i:s')
-                ." (versión {$firma['version']} del índice)."), 0, 1);
-            $pdf->Cell(0, 5, $txt("Código de verificación: {$firma['codigo']}"), 0, 1);
-        }
-        $pdf->SetFont('Arial', 'I', 8);
-        $pdf->Ln(3);
-        $generado = ($firma['firmado_en'] ?? now())->format('Y-m-d H:i');
-        $pdf->Cell(0, 5, $txt('Documento generado automáticamente por el Sistema de Gestión Documental OCOBO el '.$generado.'.'), 0, 1, 'C');
 
-        return $pdf->Output('S');
+        if ($firma) {
+            $detalles['Firma electrónica'] = "Firmado por {$firma['firmante']} el ".$firma['firmado_en']->format('Y-m-d H:i:s')
+                ." (versión {$firma['version']} del índice).";
+            $detalles['Código de verificación'] = $firma['codigo'];
+        }
+
+        $detalles['Generado'] = 'Documento generado automáticamente por el Sistema de Gestión Documental OCOBO el '
+            .($firma['firmado_en'] ?? now())->format('Y-m-d H:i').'.';
+
+        return app(ReportesExportService::class)->renderizarPDF([
+            'titulo' => 'Índice electrónico de expediente',
+            'fecha_generacion' => ($firma['firmado_en'] ?? now())->format('d/m/Y h:i a'),
+            'total' => $filas->count(),
+            'resumen' => [
+                'Dependencia' => $expediente->dependencia_nom ?? $expediente->dependencia?->nom_organico,
+                'Serie' => $expediente->serieTrd?->nom,
+                'Subserie' => $expediente->subserieTrd?->nom,
+                'No. expediente' => $expediente->numero_expediente,
+                'Nombre' => $expediente->nombre_expediente,
+                'Fecha de apertura' => $expediente->fecha_apertura?->format('Y-m-d'),
+                'Estado' => $expediente->estado,
+                'Fecha de cierre' => $expediente->fecha_cierre?->format('Y-m-d'),
+            ],
+            'columnas' => ['Folio', 'Fecha del documento', 'Fecha de incorporación', 'Origen', 'Asunto / Detalle', 'Estado', 'Huella digital (SHA-256)'],
+            'datos' => $filas->map(fn ($fila) => [
+                'Folio' => $fila['numero_folio'],
+                'Fecha del documento' => $fila['fecha_documento'],
+                'Fecha de incorporación' => $fila['fecha_incorporacion'],
+                'Origen' => $fila['origen'],
+                'Asunto / Detalle' => $fila['asunto'] ?: 'Sin asunto',
+                'Estado' => $fila['activo'] ? 'Activo' : 'Retirado',
+                'Huella digital (SHA-256)' => $fila['hash_sha256'] ?? 'Sin hash registrado',
+            ])->all(),
+            'detalles' => $detalles,
+        ], 'Indice_Expediente_'.$expediente->numero_expediente, 'landscape');
     }
 
     /** @param  array{version: int, firmante: string, firmado_en: \DateTimeInterface, codigo: string}|null  $firma */
@@ -337,6 +341,10 @@ class IndiceExpedienteService
         $exp->addChild('Nombre', htmlspecialchars((string) $expediente->nombre_expediente));
         $exp->addChild('Dependencia', htmlspecialchars((string) ($expediente->dependencia_nom ?? $expediente->dependencia?->nom_organico)));
         $exp->addChild('SerieSubserie', htmlspecialchars((string) $expediente->serieTrd?->nom));
+        $exp->addChild('Serie', htmlspecialchars((string) $expediente->serieTrd?->nom));
+        if ($subserie = $expediente->subserieTrd) {
+            $exp->addChild('Subserie', htmlspecialchars((string) $subserie->nom));
+        }
         $exp->addChild('Estado', htmlspecialchars((string) $expediente->estado));
         $exp->addChild('FechaApertura', $expediente->fecha_apertura?->format('Y-m-d'));
         $exp->addChild('FechaCierre', $expediente->fecha_cierre?->format('Y-m-d H:i:s'));
@@ -346,6 +354,7 @@ class IndiceExpedienteService
             $d = $docs->addChild('Documento');
             $d->addAttribute('folio', (string) $fila['numero_folio']);
             $d->addAttribute('estado', $fila['activo'] ? 'activo' : 'retirado');
+            $d->addChild('FechaDocumento', (string) $fila['fecha_documento']);
             $d->addChild('FechaIncorporacion', (string) $fila['fecha_incorporacion']);
             $d->addChild('TipoDocumental', htmlspecialchars((string) $fila['tipo_documental']));
             $d->addChild('Origen', htmlspecialchars($fila['origen']));

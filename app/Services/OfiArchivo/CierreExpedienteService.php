@@ -79,7 +79,7 @@ class CierreExpedienteService
 
         $sinHuella = $documentos->reject(fn (OfiArchivoExpedienteDocumento $doc) => $this->huellaVerificada($doc))->pluck('numero_folio');
         if ($sinHuella->isNotEmpty()) {
-            $impedimentos[] = 'Folios sin huella o cuyo archivo no coincide con ella: '.$sinHuella->implode(', ').'.';
+            $impedimentos[] = 'Folios sin archivo digital verificable o cuya huella no coincide: '.$sinHuella->implode(', ').'.';
         }
 
         return $impedimentos;
@@ -156,19 +156,16 @@ class CierreExpedienteService
             ->orderBy('id')->pluck('id')->all();
     }
 
-    /** El folio tiene huella y, si es un archivo cargado al expediente, el archivo aún coincide con ella. */
+    /** Comprueba los bytes del archivo, también cuando el folio referencia un radicado. */
     private function huellaVerificada(OfiArchivoExpedienteDocumento $doc): bool
     {
-        if (! $doc->archivo_path) {
-            // Radicado incorporado: su huella es la del radicado
-            return (bool) ($doc->hash_sha256 ?: $doc->documentable?->hash_sha256);
-        }
-        if (! $doc->hash_sha256) {
+        $ubicacion = ArchivoFolio::ubicacion($doc);
+        $esperado = ArchivoFolio::hashEsperado($doc);
+        if (! $ubicacion || ! $esperado) {
             return false;
         }
+        $calculado = ArchivoFolio::hashCalculado($ubicacion);
 
-        $calculado = ArchivoFolio::hashCalculado(['disk' => self::DISK, 'path' => $doc->archivo_path]);
-
-        return $calculado !== null && hash_equals($doc->hash_sha256, $calculado);
+        return $calculado !== null && hash_equals($esperado, $calculado);
     }
 }

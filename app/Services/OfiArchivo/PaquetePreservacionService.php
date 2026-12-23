@@ -7,9 +7,12 @@ use App\Models\OfiArchivo\OfiArchivoExpedienteDocumento;
 use App\Models\OfiArchivo\OfiArchivoExpedienteIndiceVersion;
 use App\Models\OfiArchivo\OfiArchivoTransferenciaLote;
 use App\Models\User;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\Process\Exception\RuntimeException;
 use ZipArchive;
 
 /**
@@ -138,6 +141,14 @@ class PaquetePreservacionService
                     }
                     $agregarTexto("{$carpeta}/indice.xml", (string) $version->xml);
                     $agregarTexto("{$carpeta}/indice.pdf", (string) $version->pdf);
+                    if ($version->sello_tiempo !== null) {
+                        $respuestaTsa = base64_decode($version->sello_tiempo, true);
+                        if ($respuestaTsa === false || $respuestaTsa === '') {
+                            throw ValidationException::withMessages(['lote' => "El sello de tiempo del expediente {$expediente->numero_expediente} está dañado"]);
+                        }
+                        // La respuesta RFC 3161 corresponde a los bytes del indice.xml de esta versión.
+                        $agregarTexto("{$carpeta}/indice.xml.tsr", $respuestaTsa);
+                    }
                 }
                 if (HojaControlService::disponible() && ($hoja = $this->hojaControl->ultimaVersion($expediente))) {
                     $agregarTexto("{$carpeta}/hoja_control.pdf", (string) $hoja->pdf);
@@ -147,7 +158,7 @@ class PaquetePreservacionService
                 foreach ($documentos as $doc) {
                     $ubicacion = ArchivoFolio::ubicacion($doc);
                     if (! $ubicacion) {
-                        continue;
+                        throw ValidationException::withMessages(['lote' => "El folio {$doc->numero_folio} del expediente {$expediente->numero_expediente} no tiene archivo digital localizable."]);
                     }
                     [$temporal, $hash, $bytes] = $this->copiar($ubicacion);
                     if ($temporal) {
@@ -156,6 +167,10 @@ class PaquetePreservacionService
                     $esperado = ArchivoFolio::hashEsperado($doc);
                     if (! $temporal || ! $esperado || ! hash_equals($esperado, $hash)) {
                         throw ValidationException::withMessages(['lote' => "El folio {$doc->numero_folio} del expediente {$expediente->numero_expediente} ".($temporal ? 'no coincide con su huella' : 'no está en el repositorio').'; no se arma el paquete']);
+                    }
+                    if (($verapdf = config('firma.preservacion_verapdf')) && file_get_contents($temporal, length: 5) === '%PDF-'
+                        && ($problema = $this->validarPdfA($verapdf, $temporal))) {
+                        throw ValidationException::withMessages(['lote' => "El folio {$doc->numero_folio} del expediente {$expediente->numero_expediente}: {$problema}"]);
                     }
                     $nombre = sprintf('%s/documentos/%04d_%s', $carpeta, $doc->numero_folio, self::nombreSeguro($ubicacion['nombre']));
                     $zip->addFile($temporal, $nombre);
@@ -173,7 +188,11 @@ class PaquetePreservacionService
                 'archivos' => $archivos,
             ];
             $manifiesto['firma'] = self::firmar($manifiesto);
-            $zip->addFromString('manifiesto.json', json_encode($manifiesto, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $json = json_encode($manifiesto, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            $zip->addFromString('manifiesto.json', $json);
+            if ($firma = $this->firmaInstitucional($json)) {
+                $zip->addFromString('manifiesto.json.p7s', $firma);
+            }
             $zip->close();
 
             return $ruta;
@@ -199,12 +218,56 @@ class PaquetePreservacionService
         return hash_hmac('sha256', json_encode($manifiesto, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), hash_hmac('sha256', 'ocobo-paquete-preservacion', (string) config('app.key')));
     }
 
+    /** Firma CMS separada sobre los bytes exactos entregados en manifiesto.json. */
+    private function firmaInstitucional(string $json): ?string
+    {
+        $certificado = config('firma.preservacion_certificado');
+        $clave = config('firma.preservacion_clave');
+        if (! $certificado && ! $clave) {
+            return null;
+        }
+
+        $error = 'No se pudo firmar el manifiesto con el certificado institucional';
+        if (! $certificado || ! $clave || ! is_readable($certificado) || ! is_readable($clave)) {
+            throw ValidationException::withMessages(['lote' => $error]);
+        }
+
+        $entrada = null;
+        $salida = null;
+        try {
+            $entrada = tempnam(sys_get_temp_dir(), 'manifiesto-');
+            $salida = tempnam(sys_get_temp_dir(), 'cms-');
+            if (! $entrada || ! $salida || file_put_contents($entrada, $json) !== strlen($json)
+                || ! openssl_cms_sign(
+                    $entrada, $salida, 'file://'.$certificado,
+                    ['file://'.$clave, (string) config('firma.preservacion_clave_password')],
+                    [], OPENSSL_CMS_BINARY | OPENSSL_CMS_DETACHED, OPENSSL_ENCODING_DER,
+                    config('firma.preservacion_cadena') ?: null,
+                )) {
+                throw ValidationException::withMessages(['lote' => $error]);
+            }
+            $firma = file_get_contents($salida);
+            if (! $firma) {
+                throw ValidationException::withMessages(['lote' => $error]);
+            }
+
+            return $firma;
+        } finally {
+            if ($entrada) {
+                @unlink($entrada);
+            }
+            if ($salida) {
+                @unlink($salida);
+            }
+        }
+    }
+
     /** Problema de formato del folio; null si su archivo está en un formato de preservación. */
     public function problemaFormato(OfiArchivoExpedienteDocumento $doc): ?string
     {
         $ubicacion = ArchivoFolio::ubicacion($doc);
         if (! $ubicacion) {
-            return null;
+            return 'sin archivo digital localizable';
         }
         $disco = Storage::disk($ubicacion['disk']);
         $stream = $disco->exists($ubicacion['path']) ? $disco->readStream($ubicacion['path']) : null;
@@ -217,7 +280,7 @@ class PaquetePreservacionService
             $extension = Str::lower(pathinfo($ubicacion['nombre'], PATHINFO_EXTENSION));
 
             return match (true) {
-                str_starts_with($inicio, '%PDF-') => $this->esPdfA($stream, $inicio) ? null : 'PDF que no es PDF/A',
+                str_starts_with($inicio, '%PDF-') => $this->problemaPdfA($stream, $inicio),
                 str_starts_with($inicio, "II*\0"), str_starts_with($inicio, "MM\0*"),
                 str_starts_with($inicio, "\x89PNG\r\n\x1a\n"),
                 str_starts_with($inicio, "\xFF\xD8\xFF"),
@@ -231,6 +294,48 @@ class PaquetePreservacionService
             };
         } finally {
             fclose($stream);
+        }
+    }
+
+    /** Si se configura un validador, solo un informe conforme permite transferir el PDF. */
+    private function problemaPdfA($stream, string $inicio): ?string
+    {
+        $verapdf = config('firma.preservacion_verapdf');
+        if (! $verapdf) {
+            return $this->esPdfA($stream, $inicio) ? null : 'PDF que no es PDF/A';
+        }
+
+        $temporal = tempnam(sys_get_temp_dir(), 'verapdf-');
+        if (! $temporal) {
+            return 'No se pudo preparar el PDF para veraPDF';
+        }
+
+        try {
+            if (! rewind($stream) || file_put_contents($temporal, $stream) === false) {
+                return 'No se pudo preparar el PDF para veraPDF';
+            }
+
+            return $this->validarPdfA($verapdf, $temporal);
+        } finally {
+            @unlink($temporal);
+        }
+    }
+
+    private function validarPdfA(string $verapdf, string $archivo): ?string
+    {
+        try {
+            $resultado = Process::timeout(60)->run([$verapdf, '--format', 'xml', '--nonpdfext', $archivo]);
+            $informe = @simplexml_load_string($resultado->output(), options: LIBXML_NONET);
+            $reportes = $informe === false ? [] : $informe->xpath('//job/validationReport');
+            if (count($reportes ?: []) !== 1) {
+                return 'veraPDF no produjo un informe de conformidad';
+            }
+
+            return $resultado->successful() && str_starts_with((string) $reportes[0]['profileName'], 'PDF/A-')
+                && (string) $reportes[0]['isCompliant'] === 'true'
+                ? null : 'PDF que no cumple PDF/A según veraPDF';
+        } catch (ProcessTimedOutException|RuntimeException) {
+            return 'No se pudo ejecutar veraPDF';
         }
     }
 

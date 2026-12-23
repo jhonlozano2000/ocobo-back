@@ -84,6 +84,38 @@ class AccesoExpedientesTest extends TestCase
         $this->actingAs($this->user)->putJson('/api/archivo/expedientes/'.$ajeno->id, ['nombre_expediente' => 'X'])->assertNotFound();
     }
 
+    public function test_los_historicos_sin_nivel_conservan_el_acceso_por_dependencia(): void
+    {
+        $propio = $this->expediente($this->depA, '2026-M83A-S83-0025', 'cerrado');
+        $ajeno = $this->expediente($this->depB, '2026-M83B-S83-0025', 'cerrado');
+        $propio->update(['nivel_acceso' => null]);
+        $ajeno->update(['nivel_acceso' => null]);
+
+        $url = '/api/archivo/expedientes';
+        $this->actingAs($this->user)->getJson($url.'/'.$propio->id)
+            ->assertOk()
+            ->assertJsonPath('data.nivel_acceso', null);
+        $this->getJson($url.'/'.$ajeno->id)->assertNotFound();
+    }
+
+    public function test_ver_todos_no_concede_acceso_a_clasificados_ni_reservados(): void
+    {
+        $this->user->givePermissionTo(Permission::findOrCreate(OfiArchivoExpediente::PERMISO_VER_TODOS, 'web'));
+        $this->actingAs($this->user);
+        foreach (OfiArchivoExpediente::NIVELES_RESTRINGIDOS as $nivel) {
+            $exp = $this->expediente($this->depA, 'QA-'.uniqid());
+            $exp->update(['nivel_acceso' => $nivel, 'usuario_apertura_id' => $this->user->id]);
+            $url = '/api/archivo/expedientes/'.$exp->id;
+            $this->getJson('/api/archivo/expedientes?search='.$exp->numero_expediente)->assertOk()->assertJsonMissing(['id' => $exp->id]);
+            $this->getJson($url)->assertNotFound();
+            $this->get($url.'/indice')->assertNotFound();
+            $this->get($url.'/indice-xml')->assertNotFound();
+            $this->getJson($url.'/indice/versiones')->assertNotFound();
+        }
+        $this->user->givePermissionTo(Permission::findOrCreate(OfiArchivoExpediente::PERMISO_VER_RESERVADOS, 'web'));
+        $this->getJson($url)->assertOk();
+    }
+
     public function test_no_abre_expedientes_de_otra_dependencia(): void
     {
         $this->actingAs($this->user)->postJson('/api/archivo/expedientes', [
@@ -157,6 +189,9 @@ class AccesoExpedientesTest extends TestCase
 
         $this->actingAs($this->user)->postJson($url)->assertUnprocessable();
         $this->assertSame(0, (int) $abierto->fresh()->total_folios_elec);
+        $retiro = $abierto->eventos()->where('accion', 'retiro')->sole();
+        $this->assertSame($this->user->id, (int) $retiro->usuario_id);
+        $this->assertSame($doc->id, $retiro->detalle['documento_id']);
     }
 
     /** M08-09: el hash sellado al cerrar es el del índice PDF/XML y los folios retirados se marcan */
@@ -168,7 +203,8 @@ class AccesoExpedientesTest extends TestCase
             'fecha_documento' => '2026-10-11', 'usuario_id' => $this->otro->id]
             // B14: el cierre exige folios tipificados con la TRD
             + (Schema::hasColumn('ofi_archivo_expedientes_documentos', 'tipo_documental_id') ? ['tipo_documental_id' => 1] : []);
-        OfiArchivoExpedienteDocumento::create($base + ['asunto' => 'Activo', 'hash_sha256' => str_repeat('a', 64)]);
+        Storage::disk('archivo_expedientes')->put('activo.txt', 'activo');
+        OfiArchivoExpedienteDocumento::create($base + ['asunto' => 'Activo', 'archivo_path' => 'activo.txt', 'hash_sha256' => hash('sha256', 'activo')]);
         OfiArchivoExpedienteDocumento::create($base + ['asunto' => 'Retirado', 'hash_sha256' => str_repeat('b', 64)])->delete();
 
         $this->actingAs($this->user)->postJson("/api/archivo/expedientes/{$exp->id}/cerrar", ['motivo_cierre' => 'Fin'])->assertOk();
@@ -176,7 +212,10 @@ class AccesoExpedientesTest extends TestCase
 
         $xml = simplexml_load_string($this->get("/api/archivo/expedientes/{$exp->id}/indice-xml")->assertOk()->getContent());
         $this->assertSame($hashIndice, (string) $xml->Integridad->HashIndice);
-        $this->assertSame(str_repeat('a', 64), (string) $xml->Documentos->Documento[0]->Huella);
+        $this->assertSame('2026-10-11', (string) $xml->Documentos->Documento[0]->FechaDocumento);
+        $this->assertStringStartsWith(today()->toDateString(), (string) $xml->Documentos->Documento[0]->FechaIncorporacion);
+        $this->assertSame(['1', '2'], array_map(fn ($folio) => (string) $folio['folio'], iterator_to_array($xml->Documentos->children(), false)));
+        $this->assertSame(hash('sha256', 'activo'), (string) $xml->Documentos->Documento[0]->Huella);
         $this->assertSame('retirado', (string) $xml->Documentos->Documento[1]['estado']);
 
         $this->get("/api/archivo/expedientes/{$exp->id}/indice")->assertOk()->assertHeader('Content-Type', 'application/pdf');
@@ -270,6 +309,36 @@ class AccesoExpedientesTest extends TestCase
     }
 
     /** B08: las comunicaciones internas se incorporan con el mismo alcance que los radicados */
+    public function test_detalle_e_historial_paginan_sin_perder_orden_ni_integridad(): void
+    {
+        $expediente = $this->expediente($this->depA, '2026-M83A-S83-0027');
+        for ($orden = 1; $orden <= 21; $orden++) {
+            OfiArchivoExpedienteDocumento::create([
+                'expediente_id' => $expediente->id, 'orden' => $orden, 'tipo_documental' => 'Documento',
+                'fecha_documento' => '2026-10-11', 'asunto' => "Folio {$orden}", 'usuario_id' => $this->user->id,
+            ]);
+        }
+
+        $url = "/api/archivo/expedientes/{$expediente->id}";
+        $this->actingAs($this->user)->getJson($url.'?documentos_pagina=1')->assertOk()
+            ->assertJsonCount(20, 'data.documentos')
+            ->assertJsonPath('data.documentos_paginacion.total', 21)
+            ->assertJsonPath('data.documentos.0.numero_folio', 1);
+        $this->getJson($url.'?documentos_pagina=2')->assertOk()
+            ->assertJsonCount(1, 'data.documentos')
+            ->assertJsonPath('data.documentos.0.numero_folio', 21);
+        $this->getJson($url)->assertOk()->assertJsonCount(21, 'data.documentos');
+
+        $historial = $url.'/historial?page=';
+        $this->getJson($historial.'1')->assertOk()
+            ->assertJsonCount(20, 'data.eventos')
+            ->assertJsonPath('data.integro', true);
+        $this->getJson($historial.'2')->assertOk()
+            ->assertJsonPath('data.eventos.0.secuencia', 21)
+            ->assertJsonPath('data.paginacion.current_page', 2)
+            ->assertJsonPath('data.integro', true);
+    }
+
     public function test_incorpora_internos_propios_y_no_ajenos(): void
     {
         // Tablas de sesión (sin commit implícito) mientras la BD no tenga el renombre a plural
@@ -281,7 +350,7 @@ class AccesoExpedientesTest extends TestCase
         Schema::disableForeignKeyConstraints();
         $interno = fn (int $usuario) => DB::table('ventanilla_radica_internos')->insertGetId([
             'num_radicado' => 'B08-I-'.uniqid(), 'clasifica_documen_id' => 1, 'usuario_crea' => $usuario,
-            'asunto' => 'Memorando de apoyo', 'hash_sha256' => str_repeat('f', 64),
+            'asunto' => 'Memorando de apoyo', 'hash_sha256' => str_repeat('f', 64), 'fec_docu' => '2025-06-03',
         ]);
         $propio = $interno($this->user->id);
         $ajeno = $interno($this->otro->id);
@@ -296,6 +365,8 @@ class AccesoExpedientesTest extends TestCase
 
         $folio = OfiArchivoExpedienteDocumento::where('expediente_id', $exp->id)->sole();
         $this->assertSame(VentanillaRadicaInterno::class, $folio->documentable_type);
+        $this->assertSame('2025-06-03', $folio->fecha_documento);
+        $this->assertSame(today()->toDateString(), $folio->fecha_incorporacion->toDateString());
         $this->assertSame(str_repeat('f', 64), $folio->hash_sha256, 'La huella del interno queda fijada en el folio');
     }
 }

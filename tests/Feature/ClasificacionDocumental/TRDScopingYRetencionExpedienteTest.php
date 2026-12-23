@@ -7,6 +7,7 @@ use App\Models\ClasificacionDocumental\ClasificacionDocumentalTRD;
 use App\Models\ClasificacionDocumental\ClasificacionDocumentalTRDVersion;
 use App\Models\OfiArchivo\OfiArchivoExpediente;
 use App\Models\User;
+use App\Services\OfiArchivo\CierreExpedienteService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Artisan;
 use Spatie\Permission\Models\Permission;
@@ -104,7 +105,8 @@ class TRDScopingYRetencionExpedienteTest extends TestCase
 
     public function test_m08_14_retencion_de_expediente_calculada_desde_fecha_cierre(): void
     {
-        $expediente = OfiArchivoExpediente::create([
+        $fechaCierre = now()->subYears(2)->addDays(7)->startOfDay();
+        $expediente = new OfiArchivoExpediente([
             'numero_expediente' => 'EXP-2024-TEST',
             'nombre_expediente' => 'Expediente Prueba Retención',
             'anio' => 2024,
@@ -112,10 +114,11 @@ class TRDScopingYRetencionExpedienteTest extends TestCase
             'serie_trd_id' => $this->trdDepB->id,
             'estado' => 'cerrado',
             'fecha_apertura' => now()->subYears(3),
-            'fecha_cierre' => now()->subYears(2)->addDays(7), // Cumple 2 años en exactamente 7 días
+            'fecha_cierre' => $fechaCierre,
             'usuario_apertura_id' => $this->funcionarioDepA->id,
             'usuario_cierre_id' => $this->funcionarioDepA->id,
         ]);
+        $expediente->fill(app(CierreExpedienteService::class)->datosRetencion($expediente, $fechaCierre))->save();
 
         $this->assertNotNull($expediente->fecha_retencion_gestion_fin);
         $this->assertSame(

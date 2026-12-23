@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -59,7 +60,11 @@ class ReaperturaExpedienteTest extends TestCase
 
     private function folio(string $asunto): OfiArchivoExpedienteDocumento
     {
+        $path = 'folios/'.hash('sha256', $asunto);
+        Storage::disk('archivo_expedientes')->put($path, $asunto);
+
         return OfiArchivoExpedienteDocumento::create([
+            'archivo_path' => $path,
             'expediente_id' => $this->expediente->id, 'tipo' => 'tipo_documental', 'tipo_documental' => 'Acta', 'tipo_documental_id' => 1,
             'asunto' => $asunto, 'fecha_documento' => '2026-10-19', 'hash_sha256' => hash('sha256', $asunto),
             'usuario_id' => $this->user->id, 'activo' => true, 'orden' => 0,

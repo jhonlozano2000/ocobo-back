@@ -36,6 +36,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -129,18 +130,25 @@ class OfiArchivoExpedienteController extends Controller
         }
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         try {
+            $datos = $request->validate(['documentos_pagina' => 'sometimes|required|integer|min:1']);
             $expediente = OfiArchivoExpediente::visiblesPara(Auth::user())->with([
                 'dependencia',
                 'serieTrd',
                 'subserieTrd',
                 'usuarioApertura',
-                'documentos' => function ($q) {
-                    $q->where('activo', true)->orderBy('tipo_documental')->orderBy('orden');
-                },
             ])->findOrFail($id);
+
+            $documentos = $expediente->documentos()->where('activo', true)->orderBy('numero_folio');
+            if (isset($datos['documentos_pagina'])) {
+                $pagina = $documentos->paginate(20, ['*'], 'documentos_pagina', (int) $datos['documentos_pagina']);
+                $expediente->setRelation('documentos', $pagina->getCollection());
+                $expediente->setAttribute('documentos_paginacion', $this->paginacionDetalle($pagina));
+            } else {
+                $expediente->setRelation('documentos', $documentos->get());
+            }
 
             // B06/D6: qué le falta para estar conforme (nivel de acceso, subserie)
             $expediente->setAttribute('pendientes', $expediente->pendientesDeCompletar());
@@ -285,7 +293,7 @@ class OfiArchivoExpedienteController extends Controller
             ]);
 
             // B10: el índice queda congelado y firmado en la misma transacción del cierre
-            $indice = IndiceExpedienteService::disponible()
+            $indice = $expediente->soporte !== 'fisico' || IndiceExpedienteService::disponible()
                 ? $this->indiceService->versionar($expediente->fresh(['dependencia', 'serieTrd']), Auth::user())
                 : null;
             // B19: la hoja de control del físico o híbrido se firma en el mismo cierre
@@ -556,7 +564,7 @@ class OfiArchivoExpedienteController extends Controller
                 'usuario_id' => Auth::id(),
                 'fecha_incorporacion' => now(),
                 'orden' => 0,
-                'fecha_documento' => now()->toDateString(),
+                'fecha_documento' => $documento->fec_docu ?: ($documento->created_at?->toDateString() ?? now()->toDateString()),
             ] + $this->tipoDocumentalId($tipo));
 
             DB::commit();
@@ -914,6 +922,10 @@ class OfiArchivoExpedienteController extends Controller
         abort_unless(IndiceExpedienteService::disponible(), 404);
 
         $v = OfiArchivoExpedienteIndiceVersion::where('expediente_id', $expediente->id)->where('version', $version)->firstOrFail();
+        $verificacion = $this->indiceService->verificarVersion($v);
+        if (! $verificacion['valida']) {
+            return $this->conflictResponse('No se puede descargar el índice firmado: '.$verificacion['motivo']);
+        }
 
         return response($v->pdf)
             ->header('Content-Type', 'application/pdf')
@@ -924,8 +936,9 @@ class OfiArchivoExpedienteController extends Controller
     /**
      * B12: historial del expediente con el resultado de verificar su cadena de huellas.
      */
-    public function historial($id, ExpedienteEventosService $eventos)
+    public function historial(Request $request, $id, ExpedienteEventosService $eventos)
     {
+        $datos = $request->validate(['page' => 'sometimes|required|integer|min:1']);
         $expediente = OfiArchivoExpediente::visiblesPara(Auth::user())->findOrFail($id);
 
         if (! ExpedienteEventosService::disponible()) {
@@ -933,12 +946,20 @@ class OfiArchivoExpedienteController extends Controller
         }
 
         $rupturas = $eventos->verificar($expediente->id);
+        $consulta = $expediente->eventos()->with('usuario:id,nombres,apellidos')->orderBy('secuencia');
+        $pagina = isset($datos['page']) ? $consulta->paginate(20, page: (int) $datos['page']) : null;
 
         return $this->successResponse([
-            'eventos' => $expediente->eventos()->with('usuario:id,nombres,apellidos')->orderBy('secuencia')->get(),
+            'eventos' => $pagina?->items() ?? $consulta->get(),
             'integro' => $rupturas === [],
             'rupturas' => $rupturas,
+            ...($pagina ? ['paginacion' => $this->paginacionDetalle($pagina)] : []),
         ], 'Historial del expediente');
+    }
+
+    private function paginacionDetalle(LengthAwarePaginator $pagina): array
+    {
+        return ['total' => $pagina->total(), 'current_page' => $pagina->currentPage(), 'last_page' => $pagina->lastPage()];
     }
 
     /**
@@ -949,7 +970,8 @@ class OfiArchivoExpedienteController extends Controller
         try {
             DB::beginTransaction();
 
-            $expediente = OfiArchivoExpediente::visiblesPara(Auth::user())->findOrFail($expedienteId);
+            // El cierre y los retiros del mismo expediente toman este bloqueo primero.
+            $expediente = OfiArchivoExpediente::visiblesPara(Auth::user())->lockForUpdate()->findOrFail($expedienteId);
 
             // M08-05: los folios de un expediente cerrado o transferido no se retiran
             if ($expediente->estado !== 'abierto') {
@@ -959,6 +981,7 @@ class OfiArchivoExpedienteController extends Controller
             }
 
             $doc = OfiArchivoExpedienteDocumento::where('expediente_id', $expediente->id)
+                ->lockForUpdate()
                 ->findOrFail($documentoId);
 
             // Ya retirado: un segundo retiro descontaría otra vez total_folios_elec

@@ -68,6 +68,11 @@ class CierreExpedienteTest extends TestCase
 
     private function folio(array $datos = []): OfiArchivoExpedienteDocumento
     {
+        if (! array_key_exists('archivo_path', $datos) && ! isset($datos['documentable_type'])) {
+            Storage::disk('archivo_expedientes')->put('acta.txt', 'acta');
+            $datos['archivo_path'] = 'acta.txt';
+        }
+
         return OfiArchivoExpedienteDocumento::create($datos + [
             'expediente_id' => $this->expediente->id, 'tipo' => 'tipo_documental', 'tipo_documental' => 'Acta',
             'tipo_documental_id' => $this->tipo, 'asunto' => 'Acta', 'fecha_documento' => '2026-10-19',
@@ -118,7 +123,7 @@ class CierreExpedienteTest extends TestCase
         DB::table('workflow_instancias')->where('id', $instancia)->update(['estado' => 'completada']);
         $sinTipo->update(['tipo_documental_id' => $this->tipo, 'tipo_documental' => 'Acta']);
         $alterado->delete();
-        $this->assertNotNull($radicado->id);
+        $radicado->delete(); // Referencia sin archivo comprobable.
         $this->postJson("/api/archivo/expedientes/{$this->expediente->id}/hoja-control", ['tipo_documental_id' => $this->tipo, 'folios' => 4])
             ->assertCreated();
 
@@ -133,6 +138,29 @@ class CierreExpedienteTest extends TestCase
 
         $this->cerrar()->assertUnprocessable()
             ->assertJsonPath('errors.cierre.0', 'El expediente está por completar; falta declarar: nivel de acceso.');
+    }
+
+    public function test_el_cierre_comprueba_el_archivo_del_radicado_en_su_disco(): void
+    {
+        Schema::disableForeignKeyConstraints();
+        try {
+            $id = DB::table('ventanilla_radica_reci')->insertGetId([
+                'num_radicado' => 'CI-'.uniqid(), 'medio_recep_id' => 1, 'usuario_crea' => $this->user->id,
+                'archivo_digital' => 'entrada.txt', 'hash_sha256' => hash('sha256', 'acta'),
+            ]);
+        } finally {
+            Schema::enableForeignKeyConstraints();
+        }
+        $folio = $this->folio(['documentable_type' => VentanillaRadicaReci::class, 'documentable_id' => $id]);
+        $disco = Storage::disk('radicados_recibidos');
+        $this->cerrar()->assertUnprocessable();
+        $disco->put('entrada.txt', 'alterado');
+        $this->cerrar()->assertUnprocessable()
+            ->assertJsonPath('errors.cierre.0', fn ($mensaje) => str_contains($mensaje, (string) $folio->numero_folio));
+        $this->assertSame('abierto', $this->expediente->fresh()->estado);
+
+        $disco->put('entrada.txt', 'acta');
+        $this->cerrar()->assertOk();
     }
 
     public function test_el_cierre_guarda_la_instantanea_de_la_trd_y_las_fechas_de_retencion(): void

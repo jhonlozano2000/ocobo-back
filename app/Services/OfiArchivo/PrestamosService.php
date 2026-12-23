@@ -43,7 +43,7 @@ class PrestamosService
     /** Entregar y recibir el expediente físico en el archivo. */
     public const PERMISO_DEVOLVER = 'Gestion de Archivo -> Prestamos -> Devolver';
 
-    public const PERMISO_VER_RESERVADOS = 'Gestion de Archivo -> Expedientes -> Ver reservados';
+    public const PERMISO_VER_RESERVADOS = OfiArchivoExpediente::PERMISO_VER_RESERVADOS;
 
     public const ESTADOS_PRESTABLES = ['abierto', 'cerrado', 'en_disposicion', 'transferido'];
 
@@ -417,7 +417,7 @@ class PrestamosService
 
     private function esReservado(?OfiArchivoExpediente $expediente): bool
     {
-        return in_array($expediente?->nivel_acceso, ['clasificado', 'reservado'], true);
+        return in_array($expediente?->nivel_acceso, OfiArchivoExpediente::NIVELES_RESTRINGIDOS, true);
     }
 
     private function avisarSolicitante(OfiArchivoPrestamo $prestamo, string $plantilla): void

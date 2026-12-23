@@ -13,6 +13,9 @@ class SedesSeeder extends Seeder
      */
     public function run(): void
     {
+        if (app()->environment('production')) {
+            return;
+        }
 
         $faker = Faker::create();
         for ($i = 0; $i < 1; $i++) {

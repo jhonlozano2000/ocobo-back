@@ -13,6 +13,10 @@ class TRDSeed extends Seeder
      */
     public function run(): void
     {
+        if (app()->environment('production')) {
+            return;
+        }
+
         // Obtener una dependencia existente
         $dependencia = CalidadOrganigrama::first();
 

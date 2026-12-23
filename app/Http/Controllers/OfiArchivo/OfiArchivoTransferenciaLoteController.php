@@ -187,6 +187,11 @@ class OfiArchivoTransferenciaLoteController extends Controller
     private function visibles(User $user): Builder
     {
         $query = OfiArchivoTransferenciaLote::query();
+        if (! $user->checkPermissionTo(OfiArchivoExpediente::PERMISO_VER_RESERVADOS)) {
+            // El FUID, el acta y el ZIP contienen todos los expedientes del lote.
+            $query->whereDoesntHave('items', fn ($items) => $items->whereDoesntHave('expediente',
+                fn ($exp) => $exp->withTrashed()->segunReserva($user)));
+        }
         if (OfiArchivoExpediente::puedeVerTodos($user)) {
             return $query;
         }

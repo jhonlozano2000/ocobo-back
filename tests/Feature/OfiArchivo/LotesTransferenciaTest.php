@@ -7,6 +7,7 @@ use App\Models\OfiArchivo\OfiArchivoExpediente;
 use App\Models\OfiArchivo\OfiArchivoExpedienteDocumento;
 use App\Models\OfiArchivo\OfiArchivoIntegridadIncidente;
 use App\Models\User;
+use App\Services\OfiArchivo\CierreExpedienteService;
 use App\Services\OfiArchivo\ConfiguracionArchivo;
 use App\Services\OfiArchivo\HojaControlService;
 use App\Services\OfiArchivo\IndiceExpedienteService;
@@ -62,6 +63,8 @@ class LotesTransferenciaTest extends TestCase
             'a_g' => '2', 'a_c' => '3', 'ct' => 1, 'e' => 0, 'm_d' => 0, 's' => 0,
         ]);
         $id = DB::table('ofi_archivo_expedientes')->insertGetId($extra + [
+            'trd_snapshot' => json_encode(app(CierreExpedienteService::class)
+                ->instantaneaTrd(new OfiArchivoExpediente(['serie_trd_id' => $serie]))),
             'numero_expediente' => 'B17-'.uniqid(), 'nombre_expediente' => 'Contrato de prueba', 'anio' => 2020,
             'dependencia_id' => $this->dependencia, 'dependencia_cod' => 'B17', 'dependencia_nom' => 'Oficina B17',
             'serie_trd_id' => $serie, 'estado' => 'cerrado', 'fecha_apertura' => now()->subYears(5),
@@ -199,6 +202,7 @@ class LotesTransferenciaTest extends TestCase
         DB::table('ofi_archivo_expediente_tomos')->where('expediente_id', $tomoSinCarpeta)->update(['carpeta' => null]);
         $sinRetencion = $this->expediente([], true, 1);
         $otraDependencia = $this->expediente(['dependencia_id' => 999999]);
+        $historico = $this->expediente(['trd_snapshot' => null]);
 
         $casos = [
             $sinFirma => 'índice electrónico firmado',
@@ -208,6 +212,7 @@ class LotesTransferenciaTest extends TestCase
             $tomoSinCarpeta => 'caja o la carpeta del tomo 1',
             $sinRetencion => 'tiempo de retención',
             $otraDependencia => 'dependencia del lote',
+            $historico => 'instantánea TRD validada',
         ];
         foreach ($casos as $exp => $motivo) {
             $errores = $this->enviar([$apto, $exp])->assertStatus(422)->json('errors.expediente_ids');
@@ -221,6 +226,8 @@ class LotesTransferenciaTest extends TestCase
         $candidatos = collect($this->actingAs($this->envia)->getJson("/api/archivo/transferencia-lotes/candidatos?tipo=primaria&dependencia_id={$this->dependencia}")
             ->assertOk()->json('data'))->keyBy('id');
         $this->assertNull($candidatos[$apto]['motivo']);
+        $this->assertStringContainsString('instantánea TRD validada', $candidatos[$historico]['motivo']);
+        $this->assertSame(['estado' => 'cerrado', 'fase' => 'gestion'], $this->estado($historico));
         $this->assertStringContainsString('préstamos', $candidatos[$prestado]['motivo']);
 
         // Un expediente en un lote enviado no entra en otro, ni en una secundaria si sigue en gestión

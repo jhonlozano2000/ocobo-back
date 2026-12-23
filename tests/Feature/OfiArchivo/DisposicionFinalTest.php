@@ -6,6 +6,7 @@ use App\Models\ClasificacionDocumental\ClasificacionDocumentalTRD;
 use App\Models\Notificacion;
 use App\Models\OfiArchivo\OfiArchivoExpediente;
 use App\Models\User;
+use App\Services\OfiArchivo\CierreExpedienteService;
 use App\Services\OfiArchivo\DisposicionFinalService;
 use App\Services\OfiArchivo\TransferenciaLotesService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -62,6 +63,8 @@ class DisposicionFinalTest extends TestCase
     {
         Schema::disableForeignKeyConstraints();
         $id = DB::table('ofi_archivo_expedientes')->insertGetId($extra + [
+            'trd_snapshot' => json_encode(app(CierreExpedienteService::class)
+                ->instantaneaTrd(new OfiArchivoExpediente(['serie_trd_id' => $serie]))),
             'numero_expediente' => 'B22-'.uniqid(), 'nombre_expediente' => 'Historia laboral', 'anio' => 2018,
             'dependencia_id' => $this->dependencia, 'dependencia_cod' => 'B22', 'dependencia_nom' => 'Oficina B22',
             'serie_trd_id' => $serie, 'estado' => 'cerrado', 'fase' => 'central', 'fecha_apertura' => now()->subYears(8),
@@ -123,10 +126,16 @@ class DisposicionFinalTest extends TestCase
         $s = $this->expediente($this->serie(['s' => 1, 'metodo_seleccion' => 'sistematico', 'intervalo_seleccion' => 2]));
         $sinCumplir = $this->expediente($this->serie(['ct' => 1]), 4);
         $enGestion = $this->expediente($this->serie(['ct' => 1]), 6, ['fase' => 'gestion']);
+        $historico = $this->expediente($this->serie(['e' => 1]), 6, ['trd_snapshot' => null]);
 
         $this->artisan('archivo:marcar-disposicion')->assertSuccessful();
 
         $estado = fn (int $id) => (array) DB::table('ofi_archivo_expedientes')->where('id', $id)->first(['estado', 'destino_disposicion']);
+        $this->assertSame('cerrado', $estado($historico)['estado']);
+        $this->assertStringContainsString('TRD validada', $this->servicio()->motivoNoPuede(
+            OfiArchivoExpediente::findOrFail($historico),
+            DisposicionFinalService::ELIMINAR,
+        ));
         $this->assertSame(['estado' => 'en_disposicion', 'destino_disposicion' => 'conservar'], $estado($ct));
         $this->assertSame(['estado' => 'en_disposicion', 'destino_disposicion' => 'eliminar'], $estado($e));
         $this->assertSame(['estado' => 'en_disposicion', 'destino_disposicion' => null], $estado($s));
@@ -167,6 +176,48 @@ class DisposicionFinalTest extends TestCase
 
         // Confirmada ya no se ajusta
         $this->patchJson("/api/archivo/disposicion/selecciones/{$lote['id']}/items/{$lote['items'][1]['id']}", ['seleccionado' => true])->assertUnprocessable();
+    }
+
+    public function test_una_serie_con_dos_reglas_historicas_conserva_una_muestra_por_regla(): void
+    {
+        $serie = $this->serie(['s' => 1, 'metodo_seleccion' => 'aleatorio', 'porcentaje_seleccion' => 75]);
+        $ids = [];
+        foreach ([25, 75, 25, 75, 25, 75, 25, 75] as $porcentaje) {
+            $ids[$porcentaje][] = $this->expediente($serie, 7, [
+                'estado' => 'en_disposicion',
+                'trd_snapshot' => json_encode(['trd_id' => $serie, 's' => 1, 'tipo' => 'Serie', 'cod' => 'S', 'nom' => 'Serie',
+                    'metodo_seleccion' => 'aleatorio', 'porcentaje_seleccion' => $porcentaje]),
+            ]);
+        }
+        $url = '/api/archivo/disposicion/selecciones';
+        $reglas = collect($this->actingAs($this->archivo)->getJson($url.'/pendientes')->assertOk()->json('data'))
+            ->where('trd_id', $serie)->keyBy('porcentaje');
+        $this->assertCount(2, $reglas);
+        $this->postJson($url, ['trd_id' => $serie])->assertUnprocessable()->assertJsonValidationErrors('regla');
+        foreach ([75 => 3, 25 => 1] as $porcentaje => $conservar) {
+            $datos = ['trd_id' => $serie, 'regla' => $reglas[$porcentaje]['regla']];
+            $lote = $this->postJson($url, $datos)->assertCreated()->json('data');
+            $this->assertEqualsCanonicalizing($ids[$porcentaje], array_column($lote['items'], 'expediente_id'));
+            $this->postJson($url."/{$lote['id']}/confirmar")->assertOk();
+            $this->assertSame($conservar, OfiArchivoExpediente::whereKey($ids[$porcentaje])->where('destino_disposicion', 'conservar')->count());
+            $this->postJson($url, $datos)->assertUnprocessable();
+        }
+    }
+
+    public function test_la_confirmacion_rechaza_una_propuesta_historica_con_reglas_mezcladas(): void
+    {
+        $serie = $this->serie(['s' => 1, 'metodo_seleccion' => 'aleatorio', 'porcentaje_seleccion' => 25]);
+        $id = $this->expediente($serie);
+        $this->expediente($serie);
+        $lote = $this->proponer($serie);
+        $otro = $this->expediente($serie, 7, ['estado' => 'en_disposicion', 'trd_snapshot' => json_encode([
+            'trd_id' => $serie, 's' => 1, 'metodo_seleccion' => 'aleatorio', 'porcentaje_seleccion' => 75,
+        ])]);
+        // Reproduce la composición de un lote anterior sin modificar la TRD sellada al cierre.
+        DB::table('ofi_archivo_seleccion_items')->where('id', $lote['items'][1]['id'])->update(['expediente_id' => $otro]);
+        $this->postJson("/api/archivo/disposicion/selecciones/{$lote['id']}/confirmar")
+            ->assertUnprocessable()->assertJsonValidationErrors('lote');
+        $this->assertSame(2, OfiArchivoExpediente::whereKey([$id, $otro])->whereNull('destino_disposicion')->count());
     }
 
     public function test_la_muestra_aleatoria_se_reproduce_y_ajustarla_exige_justificacion(): void

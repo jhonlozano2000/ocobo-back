@@ -26,9 +26,10 @@ class ReportesService
     /**
      * Reporte de expedientes por dependencia y estado.
      */
-    public function expedientes(array $filtros): array
+    public function expedientes(array $filtros, User $user): array
     {
-        $query = OfiArchivoExpediente::with(['dependencia', 'serieTrd']);
+        $query = OfiArchivoExpediente::with(['dependencia', 'serieTrd'])
+            ->visiblesPara($user);
 
         if (! empty($filtros['dependencia_id'])) {
             $query->where('dependencia_id', $filtros['dependencia_id']);
@@ -73,9 +74,10 @@ class ReportesService
     /**
      * Reporte de préstamos por período.
      */
-    public function prestamos(array $filtros): array
+    public function prestamos(array $filtros, User $user): array
     {
-        $query = OfiArchivoPrestamo::with(['expediente', 'solicitante']);
+        $query = OfiArchivoPrestamo::with(['expediente', 'solicitante'])
+            ->whereHas('expediente', fn ($exp) => $exp->visiblesPara($user));
 
         if (! empty($filtros['fecha_inicio'])) {
             $query->whereDate('fecha_prestamo', '>=', $filtros['fecha_inicio']);
@@ -113,9 +115,10 @@ class ReportesService
     /**
      * Reporte de transferencias documentales.
      */
-    public function transferencias(array $filtros): array
+    public function transferencias(array $filtros, User $user): array
     {
-        $query = OfiArchivoTransferencia::with(['expediente', 'responsableOrigen']);
+        $query = OfiArchivoTransferencia::with(['expediente', 'responsableOrigen'])
+            ->whereHas('expediente', fn ($exp) => $exp->visiblesPara($user));
 
         if (! empty($filtros['tipo'])) {
             $query->where('tipo', $filtros['tipo']);

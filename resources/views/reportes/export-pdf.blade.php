@@ -30,11 +30,14 @@
         table.datos { width: 100%; border-collapse: collapse; }
         table.datos thead { display: table-header-group; }
         table.datos th { background: {{ $color }}; color: #FFFFFF; padding: 6px 5px; text-align: left; font-size: 7pt; font-weight: bold; border: 1px solid #0369A1; }
-        table.datos td { padding: 5px; border: 1px solid #CBD5E1; vertical-align: top; }
+        table.datos td { padding: 5px; border: 1px solid #CBD5E1; vertical-align: top; word-wrap: break-word; word-break: break-word; }
         table.datos tr { page-break-inside: avoid; }
         table.datos tr.alterna td { background: #F8FAFC; }
         table.datos tr.total td { background: #E2E8F0; font-weight: bold; }
         .vacio { text-align: center; color: #64748B; font-style: italic; padding: 18px; }
+        .detalles { margin-top: 12px; page-break-inside: avoid; }
+        .detalles h2 { font-size: 9pt; color: #0F172A; border-bottom: 2px solid {{ $color }}; padding-bottom: 4px; }
+        .detalles p { margin: 5px 0; word-wrap: break-word; word-break: break-word; }
     </style>
 </head>
 <body>
@@ -109,5 +112,13 @@
             @endif
         </tbody>
     </table>
+    @if(!empty($detalles))
+    <section class="detalles">
+        <h2>Integridad y verificación</h2>
+        @foreach($detalles as $etiqueta => $valor)
+        <p><strong>{{ $etiqueta }}:</strong> {{ $valor }}</p>
+        @endforeach
+    </section>
+    @endif
 </body>
 </html>

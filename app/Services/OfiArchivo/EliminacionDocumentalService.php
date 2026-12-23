@@ -61,6 +61,12 @@ class EliminacionDocumentalService
 
     public const ACCION_BITACORA = 'eliminado';
 
+    private const BORRADO_PENDIENTE = 'eliminacion_pend';
+
+    private const BORRADO_FALLIDO = 'eliminacion_fallida';
+
+    private const BORRADO_AUSENTE = 'eliminacion_ausente';
+
     public const NIVELES_NO_PUBLICOS = ['clasificado', 'reservado'];
 
     public function __construct(
@@ -77,14 +83,18 @@ class EliminacionDocumentalService
     public function pendientes(): Collection
     {
         return $this->poblacion()
-            ->groupBy(fn (OfiArchivoExpediente $e) => $e->trdRetencion()->id)
-            ->map(function (Collection $expedientes, $trdId) {
+            ->groupBy(function (OfiArchivoExpediente $expediente) {
+                $trd = $expediente->trdRetencion();
+
+                return $trd->id.':'.$trd->version_id;
+            })
+            ->map(function (Collection $expedientes) {
                 $primero = $expedientes->first();
                 $trd = $primero->trdRetencion();
                 $version = $this->version($trd->version_id);
 
                 return [
-                    'trd_id' => (int) $trdId,
+                    'trd_id' => (int) $trd->id,
                     'cod' => $trd->cod,
                     'nom' => $trd->nom,
                     'dependencia' => trim($primero->dependencia_cod.' '.$primero->dependencia_nom),
@@ -100,18 +110,22 @@ class EliminacionDocumentalService
     /**
      * Propone la eliminación de una serie o subserie y publica su inventario.
      */
-    public function proponer(int $trdId, User $usuario): OfiArchivoEliminacionLote
+    public function proponer(int $trdId, User $usuario, ?int $versionId = null): OfiArchivoEliminacionLote
     {
-        return DB::transaction(function () use ($trdId, $usuario) {
-            $poblacion = $this->poblacion($trdId, true)
-                ->sortBy(fn (OfiArchivoExpediente $e) => [$e->fecha_cierre?->timestamp, $e->id])->values();
-            if ($poblacion->isEmpty()) {
+        return DB::transaction(function () use ($trdId, $usuario, $versionId) {
+            $grupos = $this->poblacion($trdId, true)->groupBy(fn (OfiArchivoExpediente $e) => $e->trdRetencion()->version_id);
+            if ($versionId === null && $grupos->count() > 1) {
+                throw ValidationException::withMessages(['version_id' => 'Seleccione la versión histórica de la TRD para esta eliminación.']);
+            }
+            $poblacion = $versionId === null ? $grupos->first() : $grupos->get($versionId);
+            if (! $poblacion) {
                 throw ValidationException::withMessages(['trd_id' => 'La serie no tiene expedientes listos para eliminar']);
             }
+            $poblacion = $poblacion->sortBy(fn (OfiArchivoExpediente $e) => [$e->fecha_cierre?->timestamp, $e->id])->values();
 
             $primero = $poblacion->first();
             $trd = $primero->trdRetencion();
-            $version = $this->version($trd->version_id);
+            $version = $this->version($trd->version_id, true);
             if ($motivo = $this->motivoRusd($version)) {
                 throw ValidationException::withMessages(['trd_id' => $motivo]);
             }
@@ -289,69 +303,133 @@ class EliminacionDocumentalService
         });
     }
 
-    /**
-     * Ejecuta la eliminación: marca los expedientes, genera el acta y, confirmado eso, borra los
-     * binarios. Un binario que no se pudo borrar queda en la bitácora y se reintenta a mano.
-     */
+    /** Conserva la huella original antes de ejecutar y publica el acta con resultados efectivos. */
     public function ejecutar(OfiArchivoEliminacionLote $lote, User $usuario): OfiArchivoEliminacionLote
     {
-        $borrar = collect();
-        $lote = DB::transaction(function () use ($lote, $usuario, &$borrar) {
-            $lote = $this->bloquear($lote, OfiArchivoEliminacionLote::POR_EJECUTAR);
-            if ((int) $lote->user_id === $usuario->id) {
-                throw ValidationException::withMessages(['lote' => 'Quien propuso la eliminación no puede ejecutarla']);
-            }
-            foreach ([['presidente', $lote->presidente_id], ['secretario', $lote->secretario_id]] as [$parte, $userId]) {
-                if (! hash_equals((string) $lote->{"firma_{$parte}"}, self::firma($lote, $parte)) || ! $userId) {
-                    throw ValidationException::withMessages(['lote' => 'Las firmas del acta no son válidas']);
+        DB::transaction(function () use ($lote, $usuario) {
+            [$lote, $archivos] = $this->prepararEjecucion($lote, $usuario);
+            $registros = $this->resultadosDeBorrado($lote);
+
+            foreach ($archivos as $item) {
+                foreach ($item['propios'] as $clave => $binario) {
+                    if (! $registros->has($clave)) {
+                        OfiArchivoDepuracionDigital::registrar(
+                            $binario['disk'], self::BORRADO_PENDIENTE, $binario['path'], null,
+                            Storage::disk($binario['disk']), $binario['path'], $this->origenBorrado($lote),
+                        );
+                    }
                 }
             }
+        });
 
-            $items = $lote->items()->with('expediente')->get();
-            $ids = $items->pluck('expediente_id')->all();
-            foreach ($items as $item) {
-                $expediente = OfiArchivoExpediente::lockForUpdate()->find($item->expediente_id);
-                $motivo = $expediente->estado !== 'en_disposicion'
-                    ? "está {$expediente->estado}"
-                    : $this->disposicion->motivoNoPuede($expediente, DisposicionFinalService::ELIMINAR);
-                if ($motivo) {
-                    throw ValidationException::withMessages(['lote' => "El expediente {$expediente->numero_expediente} ya no puede eliminarse: {$motivo}"]);
+        return DB::transaction(function () use ($lote, $usuario) {
+            [$lote, $archivos] = $this->prepararEjecucion($lote, $usuario);
+            $registros = $this->resultadosDeBorrado($lote);
+            $plan = $archivos->flatMap(fn (array $item) => $item['propios']);
+            if ($registros->keys()->diff($plan->keys())->isNotEmpty()
+                || $plan->keys()->diff($registros->keys())->isNotEmpty()) {
+                throw ValidationException::withMessages(['lote' => 'Los archivos del lote cambiaron desde que se preparó la eliminación.']);
+            }
+
+            $fallidos = 0;
+            foreach ($registros as $registro) {
+                if (! $this->borrar($registro, $usuario)) {
+                    $fallidos++;
                 }
-                if (OfiArchivoPrestamo::where('expediente_id', $expediente->id)->fueraDelArchivo()->exists()) {
-                    throw ValidationException::withMessages(['lote' => "El expediente {$expediente->numero_expediente} tiene préstamos sin devolver"]);
-                }
+            }
+            if ($fallidos > 0) {
+                return $lote;
+            }
 
-                [$propios, $compartidos] = $this->binarios($expediente, $ids);
-                $propios = $propios->reject(fn (array $b) => $borrar->contains(fn (array $o) => $o['disk'] === $b['disk'] && $o['path'] === $b['path']));
-                $borrar = $borrar->merge($propios->map(fn (array $b) => $b + ['expediente' => $expediente->numero_expediente]));
-                $item->update(['archivos_borrados' => $propios->count(), 'archivos_compartidos' => $compartidos]);
-
-                OfiArchivoExpediente::whereKey($expediente->id)->update(['estado' => 'eliminado']);
-                $this->eventos->registrar($expediente->id, self::EVENTO_ELIMINACION, [
+            foreach ($archivos as $item) {
+                $resultados = $registros->only(array_keys($item['propios']));
+                $borrados = $resultados->where('accion', self::ACCION_BITACORA)->count();
+                $ausentes = $resultados->where('accion', self::BORRADO_AUSENTE)->count();
+                $item['registro']->update(['archivos_borrados' => $borrados, 'archivos_compartidos' => $item['compartidos']]);
+                $expedienteId = $item['registro']->expediente_id;
+                OfiArchivoExpediente::whereKey($expedienteId)->update(['estado' => 'eliminado']);
+                $this->eventos->registrar($expedienteId, self::EVENTO_ELIMINACION, [
                     'lote' => $lote->codigo,
                     'acta_comite' => $lote->acta_comite_numero,
                     'metodo' => $lote->metodo,
-                    'archivos_borrados' => $propios->count(),
-                    'archivos_compartidos' => $compartidos,
+                    'archivos_borrados' => $borrados,
+                    'archivos_compartidos' => $item['compartidos'],
+                    'archivos_ausentes' => $ausentes,
                 ]);
             }
 
             $lote->ejecutado_por_id = $usuario->id;
             $lote->ejecutado_at = now();
             $lote->codigo_verificacion = 'EL-'.implode('-', str_split(strtoupper(bin2hex(random_bytes(6))), 4));
-            $lote->acta = $this->acta($lote, $lote->items()->get(), $usuario);
+            $lote->acta = $this->acta($lote, $lote->items()->get(), $usuario, $registros->where('accion', self::BORRADO_AUSENTE)->count());
             $lote->hash_acta = hash('sha256', $lote->acta);
             $lote->estado = OfiArchivoEliminacionLote::EJECUTADO;
             $lote->save();
 
             return $lote;
         });
+    }
 
-        foreach ($borrar as $binario) {
-            $this->borrar($binario, $lote);
+    /** Valida el lote completo antes de tocar sus binarios y bloquea los expedientes. */
+    private function prepararEjecucion(OfiArchivoEliminacionLote $lote, User $usuario): array
+    {
+        $lote = $this->bloquear($lote, OfiArchivoEliminacionLote::POR_EJECUTAR);
+        if ((int) $lote->user_id === $usuario->id) {
+            throw ValidationException::withMessages(['lote' => 'Quien propuso la eliminación no puede ejecutarla']);
+        }
+        foreach ([['presidente', $lote->presidente_id], ['secretario', $lote->secretario_id]] as [$parte, $userId]) {
+            if (! $userId || ! hash_equals((string) $lote->{"firma_{$parte}"}, self::firma($lote, $parte))) {
+                throw ValidationException::withMessages(['lote' => 'Las firmas del acta no son válidas']);
+            }
         }
 
-        return $lote;
+        $version = $this->version($lote->trd_version_id, true);
+        if ($motivo = $this->motivoRusd($version)) {
+            throw ValidationException::withMessages(['lote' => $motivo]);
+        }
+        if ($version->rusd_numero !== $lote->rusd_numero) {
+            throw ValidationException::withMessages(['lote' => 'La inscripción RUSD difiere de la publicada en el inventario.']);
+        }
+
+        $items = $lote->items()->get();
+        $ids = $items->pluck('expediente_id')->all();
+        $archivos = collect();
+        $procesados = [];
+        foreach ($items as $item) {
+            $expediente = OfiArchivoExpediente::lockForUpdate()->findOrFail($item->expediente_id);
+            $trd = $expediente->trdRetencion();
+            if (! $trd || (int) $trd->id !== (int) $lote->trd_id || (int) $trd->version_id !== (int) $version->id) {
+                throw ValidationException::withMessages(['lote' => "La TRD histórica del expediente {$expediente->numero_expediente} difiere del inventario publicado."]);
+            }
+            $motivo = $expediente->estado !== 'en_disposicion'
+                ? "está {$expediente->estado}"
+                : $this->disposicion->motivoNoPuede($expediente, DisposicionFinalService::ELIMINAR);
+            if ($motivo) {
+                throw ValidationException::withMessages(['lote' => "El expediente {$expediente->numero_expediente} ya no puede eliminarse: {$motivo}"]);
+            }
+            if (OfiArchivoPrestamo::where('expediente_id', $expediente->id)->fueraDelArchivo()->exists()) {
+                throw ValidationException::withMessages(['lote' => "El expediente {$expediente->numero_expediente} tiene préstamos sin devolver"]);
+            }
+
+            [$propios, $compartidos] = $this->binarios($expediente, $ids);
+            $propios = $propios->keyBy(fn (array $binario) => $binario['disk'].'|'.$binario['path'])
+                ->except($procesados)->all();
+            $procesados = array_merge($procesados, array_keys($propios));
+            $archivos->push(['registro' => $item, 'propios' => $propios, 'compartidos' => $compartidos]);
+        }
+
+        return [$lote, $archivos];
+    }
+
+    private function origenBorrado(OfiArchivoEliminacionLote $lote): string
+    {
+        return "Eliminación {$lote->codigo}";
+    }
+
+    private function resultadosDeBorrado(OfiArchivoEliminacionLote $lote): Collection
+    {
+        return OfiArchivoDepuracionDigital::where('origen', $this->origenBorrado($lote))->orderBy('id')->get()->toBase()
+            ->keyBy(fn (OfiArchivoDepuracionDigital $registro) => $registro->disco.'|'.$registro->ruta_original);
     }
 
     /** Descarta un lote que aún no aprobó el comité; sus expedientes quedan libres. */
@@ -440,16 +518,17 @@ class EliminacionDocumentalService
         })->values();
     }
 
-    private function version(?int $versionId): ?ClasificacionDocumentalTRDVersion
+    private function version(?int $versionId, bool $bloquear = false): ?ClasificacionDocumentalTRDVersion
     {
-        return $versionId ? ClasificacionDocumentalTRDVersion::find($versionId) : null;
+        return $versionId ? ClasificacionDocumentalTRDVersion::query()->when($bloquear, fn ($q) => $q->lockForUpdate())->find($versionId) : null;
     }
 
     private function motivoRusd(?ClasificacionDocumentalTRDVersion $version): ?string
     {
         return match (true) {
-            ! $version => 'La serie no pertenece a una versión de TRD aprobada: no se puede verificar su inscripción en el RUSD',
+            ! $version || $version->estado_version === 'TEMP' => 'La serie no pertenece a una versión de TRD aprobada: no se puede verificar su inscripción en el RUSD',
             ! $version->rusd_inscrita => "La TRD versión {$version->version} de {$version->dependencia_nom} no está inscrita en el RUSD",
+            blank($version->rusd_numero) || ! $version->rusd_fecha => 'La inscripción en el RUSD requiere número y fecha de registro.',
             default => null,
         };
     }
@@ -465,31 +544,58 @@ class EliminacionDocumentalService
         return $lote;
     }
 
-    /** Sobrescribe (en discos locales) y borra un binario; deja la huella en la bitácora. */
-    private function borrar(array $binario, OfiArchivoEliminacionLote $lote): void
+    /** Un archivo ausente se informa por separado. Solo se cuenta como borrado si el disco lo confirma. */
+    private function borrar(OfiArchivoDepuracionDigital $registro, User $usuario): bool
     {
-        $disco = Storage::disk($binario['disk']);
         try {
-            $registro = OfiArchivoDepuracionDigital::registrar($binario['disk'], self::ACCION_BITACORA, $binario['path'], null,
-                $disco, $binario['path'], "Eliminación {$lote->codigo} ({$binario['expediente']})");
-            if (! $disco->exists($binario['path'])) {
-                return;
+            $disco = Storage::disk($registro->disco);
+            $ruta = $registro->ruta_original;
+            if (in_array($registro->accion, [self::ACCION_BITACORA, self::BORRADO_AUSENTE], true)) {
+                return ! $disco->exists($ruta);
             }
-            if (config("filesystems.disks.{$binario['disk']}.driver") === 'local') {
-                $ruta = $disco->path($binario['path']);
-                $tamano = (int) filesize($ruta);
-                $archivo = fopen($ruta, 'r+b');
-                for ($escrito = 0; $escrito < $tamano; $escrito += 65536) {
-                    fwrite($archivo, random_bytes(min(65536, $tamano - $escrito)));
+
+            if (! $disco->exists($ruta)) {
+                $accion = self::BORRADO_AUSENTE;
+            } else {
+                if (config("filesystems.disks.{$registro->disco}.driver") === 'local') {
+                    $this->sobrescribirArchivo($disco->path($ruta), $disco->size($ruta));
                 }
-                fflush($archivo);
-                fclose($archivo);
-            }
-            if (! $disco->delete($binario['path'])) {
-                Log::warning("Eliminación {$lote->codigo}: no se pudo borrar {$binario['disk']}:{$binario['path']} (bitácora #{$registro->id})");
+                $accion = $disco->delete($ruta) && ! $disco->exists($ruta)
+                    ? self::ACCION_BITACORA
+                    : self::BORRADO_FALLIDO;
             }
         } catch (\Throwable $e) {
-            Log::error("Eliminación {$lote->codigo}: error al borrar {$binario['disk']}:{$binario['path']}: {$e->getMessage()}");
+            Log::error('Error al borrar un archivo de eliminación documental', ['registro_id' => $registro->id, 'exception' => $e]);
+            if (in_array($registro->accion, [self::ACCION_BITACORA, self::BORRADO_AUSENTE], true)) {
+                return false;
+            }
+            $accion = self::BORRADO_FALLIDO;
+        }
+
+        $registro->update(['accion' => $accion, 'user_id' => $usuario->id]);
+
+        return $accion !== self::BORRADO_FALLIDO;
+    }
+
+    private function sobrescribirArchivo(string $ruta, int $tamano): void
+    {
+        $archivo = fopen($ruta, 'r+b');
+        if ($archivo === false) {
+            throw new \RuntimeException('No se pudo abrir el archivo para sobrescribirlo');
+        }
+
+        try {
+            for ($escrito = 0; $escrito < $tamano; $escrito += $cantidad) {
+                $cantidad = min(65536, $tamano - $escrito);
+                if (fwrite($archivo, random_bytes($cantidad)) !== $cantidad) {
+                    throw new \RuntimeException('La sobrescritura del archivo quedó incompleta');
+                }
+            }
+            if (! fflush($archivo)) {
+                throw new \RuntimeException('No se pudo confirmar la escritura del archivo');
+            }
+        } finally {
+            fclose($archivo);
         }
     }
 
@@ -548,7 +654,7 @@ class EliminacionDocumentalService
     }
 
     /** @param Collection<int, OfiArchivoEliminacionItem> $items */
-    private function acta(OfiArchivoEliminacionLote $lote, Collection $items, User $ejecuta): string
+    private function acta(OfiArchivoEliminacionLote $lote, Collection $items, User $ejecuta, int $ausentes): string
     {
         $txt = fn (?string $s) => mb_convert_encoding((string) $s, 'ISO-8859-1', 'UTF-8');
         $presidente = User::find($lote->presidente_id);
@@ -574,6 +680,7 @@ class EliminacionDocumentalService
             'Método de eliminación' => $metodo,
             'Unidades documentales' => $items->count().' expediente(s), '.$items->sum('folios').' folio(s)',
             'Archivos electrónicos' => $items->sum('archivos_borrados').' borrado(s); '.$items->sum('archivos_compartidos').' desvinculado(s) por pertenecer también a otro expediente',
+            'Archivos ausentes' => (string) $ausentes,
             'Ejecutó' => self::nombre($ejecuta).' el '.$lote->ejecutado_at->format('Y-m-d H:i:s'),
         ]));
 

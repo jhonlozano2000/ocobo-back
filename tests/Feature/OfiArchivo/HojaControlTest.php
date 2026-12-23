@@ -14,6 +14,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -189,7 +190,9 @@ class HojaControlTest extends TestCase
     public function test_el_hibrido_cruza_la_hoja_con_el_indice_del_mismo_cierre(): void
     {
         $this->expediente->update(['soporte' => 'hibrido']);
+        Storage::disk('archivo_expedientes')->put('contrato.txt', 'contrato');
         OfiArchivoExpedienteDocumento::create([
+            'archivo_path' => 'contrato.txt',
             'expediente_id' => $this->expediente->id, 'tipo' => 'tipo_documental', 'tipo_documental' => 'Contrato firmado',
             'tipo_documental_id' => $this->tipo, 'asunto' => 'Contrato', 'fecha_documento' => '2026-03-01',
             'hash_sha256' => hash('sha256', 'contrato'), 'usuario_id' => $this->user->id, 'activo' => true, 'orden' => 0,

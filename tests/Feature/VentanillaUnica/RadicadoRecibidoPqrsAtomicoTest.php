@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\VentanillaUnica;
 
+use App\Events\VentanillaUnica\RadicadoRecibidoCreado;
 use App\Helpers\CalendarioHelper;
 use App\Models\User;
 use App\Services\VentanillaUnica\PqrsService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -285,6 +287,43 @@ class RadicadoRecibidoPqrsAtomicoTest extends TestCase
             'ciudadano.pqrsd@example.com',
             json_decode((string) $historial->destinatarios, true),
             'El historial registra a quién se notificó.'
+        );
+    }
+
+    public function test_un_listener_caido_no_degrada_la_radicacion_ya_confirmada(): void
+    {
+        // Listener hostil sobre el mismo evento: simula que el acuse, el historial o la auditoría
+        // revientan después del commit. El número oficial ya se emitió, así que la respuesta debe
+        // seguir siendo 201: un 500 haría radicar de nuevo y duplicaría el consecutivo (AGN).
+        Event::listen(RadicadoRecibidoCreado::class, function () {
+            throw new \RuntimeException('Fallo simulado en un efecto posterior al commit');
+        });
+
+        $previo = $this->consecutivoActual();
+
+        $radicadoId = $this->actingAs($this->user)
+            ->postJson('/api/ventanilla/radica-recibida', $this->payloadConPqrs())
+            ->assertCreated()
+            ->json('data.radicado.id');
+
+        $this->assertSame(($previo ?? 0) + 1, $this->consecutivoActual(), 'El consecutivo se consumió una sola vez.');
+        $this->assertDatabaseHas('ventanilla_radica_reci', ['id' => $radicadoId]);
+        $this->assertDatabaseHas('ventanilla_pqrs', ['ventanilla_radica_reci_id' => $radicadoId]);
+    }
+
+    public function test_la_radicacion_despacha_el_evento_con_el_autor(): void
+    {
+        Event::fake([RadicadoRecibidoCreado::class]);
+
+        $radicadoId = $this->actingAs($this->user)
+            ->postJson('/api/ventanilla/radica-recibida', $this->payload())
+            ->assertCreated()
+            ->json('data.radicado.id');
+
+        Event::assertDispatched(
+            RadicadoRecibidoCreado::class,
+            fn (RadicadoRecibidoCreado $e) => $e->radicado->id === $radicadoId
+                && $e->usuarioId === $this->user->id
         );
     }
 

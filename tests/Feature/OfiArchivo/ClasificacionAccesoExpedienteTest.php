@@ -99,6 +99,7 @@ class ClasificacionAccesoExpedienteTest extends TestCase
 
     public function test_soporte_y_nivel_de_acceso_con_fundamento(): void
     {
+        $this->user->givePermissionTo(Permission::findOrCreate('Gestion de Archivo -> Expedientes -> Ver reservados', 'web'));
         $this->abrir(['serie_trd_id' => $this->serieSinSub, 'soporte' => 'mixto', 'nivel_acceso' => null])
             ->assertUnprocessable()->assertJsonValidationErrors(['soporte', 'nivel_acceso']);
 

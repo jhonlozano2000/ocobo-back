@@ -5,6 +5,7 @@ namespace Tests\Feature\OfiArchivo;
 use App\Models\Configuracion\ConfigVarias;
 use App\Models\OfiArchivo\OfiArchivoExpediente;
 use App\Models\User;
+use App\Services\OfiArchivo\CierreExpedienteService;
 use App\Services\OfiArchivo\ConfiguracionArchivo;
 use App\Services\OfiArchivo\HojaControlService;
 use App\Services\OfiArchivo\TransferenciaLotesService;
@@ -208,7 +209,8 @@ class UbicacionTopograficaTest extends TestCase
         $expediente = $this->expediente(['ubicacion_id' => $gestion, 'ubicacion_fisica' => 'x', 'caja' => '15', 'carpeta' => '1']);
         $sinCaja = $this->expediente(['ubicacion_fisica' => 'Bodega', 'caja' => '1', 'carpeta' => '1']);
         $electronico = $this->expediente(['soporte' => 'electronico']);
-        DB::table('ofi_archivo_expedientes')->where('id', $expediente->id)->update(['estado' => 'cerrado', 'fase' => 'central']);
+        $snapshot = json_encode(app(CierreExpedienteService::class)->instantaneaTrd($expediente));
+        DB::table('ofi_archivo_expedientes')->where('id', $expediente->id)->update(['estado' => 'cerrado', 'fase' => 'central', 'trd_snapshot' => $snapshot]);
 
         $pendientes = collect($this->getJson(self::API.'/pendientes?search=B20D')->assertOk()->json('data'))->pluck('id');
         $this->assertTrue($pendientes->contains($expediente->id));
@@ -220,7 +222,7 @@ class UbicacionTopograficaTest extends TestCase
         ConfigVarias::setValor(ConfiguracionArchivo::UBICACION_CON_CATALOGO, 'true');
         $lotes = app(TransferenciaLotesService::class);
         $this->assertSame('Está en una caja fuera del archivo central; reubíquelo primero', $lotes->validarExpediente($expediente->fresh(), 'secundaria'));
-        DB::table('ofi_archivo_expedientes')->where('id', $sinCaja->id)->update(['estado' => 'cerrado', 'fase' => 'central']);
+        DB::table('ofi_archivo_expedientes')->where('id', $sinCaja->id)->update(['estado' => 'cerrado', 'fase' => 'central', 'trd_snapshot' => $snapshot]);
         $this->assertSame('Le falta la caja del catálogo de ubicaciones', $lotes->validarExpediente($sinCaja->fresh(), 'secundaria'));
 
         // Cerrado y en el central, se reubica con su propia ruta

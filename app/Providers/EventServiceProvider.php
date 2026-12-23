@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Events\VentanillaUnica\RadicadoRecibidoCreado;
 use App\Listeners\StoreUserLogout;
 use App\Listeners\StoreUserSession;
+use App\Listeners\VentanillaUnica\NotificarYAuditarRadicadoRecibido;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Events\Registered;
@@ -29,6 +31,10 @@ class EventServiceProvider extends ServiceProvider
 
         Logout::class => [
             StoreUserLogout::class,
+        ],
+
+        RadicadoRecibidoCreado::class => [
+            NotificarYAuditarRadicadoRecibido::class,
         ],
     ];
 

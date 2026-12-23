@@ -4,11 +4,14 @@ namespace Tests\Feature\OfiArchivo;
 
 use App\Models\Notificacion;
 use App\Models\OfiArchivo\OfiArchivoEliminacionLote;
+use App\Models\OfiArchivo\OfiArchivoExpediente;
 use App\Models\User;
 use App\Services\Configuracion\BusinessDaysService;
+use App\Services\OfiArchivo\CierreExpedienteService;
 use App\Services\OfiArchivo\DisposicionFinalService;
 use App\Services\OfiArchivo\EliminacionDocumentalService;
 use Illuminate\Database\QueryException;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -77,6 +80,8 @@ class EliminacionDocumentalTest extends TestCase
     {
         Schema::disableForeignKeyConstraints();
         $id = DB::table('ofi_archivo_expedientes')->insertGetId($extra + [
+            'trd_snapshot' => json_encode(app(CierreExpedienteService::class)
+                ->instantaneaTrd(new OfiArchivoExpediente(['serie_trd_id' => $serie]))),
             'numero_expediente' => 'B18-'.uniqid(), 'nombre_expediente' => 'Egresos de caja', 'anio' => 2018,
             'dependencia_id' => $this->dependencia, 'dependencia_cod' => 'B18', 'dependencia_nom' => 'Oficina B18',
             'serie_trd_id' => $serie, 'estado' => 'abierto', 'fase' => 'central', 'fecha_apertura' => now()->subYears(8),
@@ -145,6 +150,45 @@ class EliminacionDocumentalTest extends TestCase
         ])->assertOk();
 
         $this->assertNull($this->actingAs($this->archivo)->getJson('/api/archivo/eliminaciones/lotes/pendientes')->json('data.0.motivo'));
+    }
+
+    public function test_el_inventario_separa_las_versiones_historicas_de_una_serie(): void
+    {
+        $this->rusd();
+        $serie = $this->serie();
+        $inscrito = $this->expediente($serie);
+        $sinInscribir = DB::table('clasificacion_documental_trd_versiones')->insertGetId([
+            'dependencia_id' => $this->dependencia, 'dependencia_nom' => 'Oficina B18',
+            'version' => 2, 'estado_version' => 'HISTORICO', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->expediente($serie, [], ['trd_snapshot' => json_encode([
+            'trd_id' => $serie, 'version_id' => $sinInscribir, 'e' => 1, 'a_g' => 2, 'a_c' => 3,
+        ])]);
+        app(DisposicionFinalService::class)->marcarCumplidos();
+        $url = '/api/archivo/eliminaciones/lotes';
+        $grupos = collect($this->actingAs($this->archivo)->getJson($url.'/pendientes')->assertOk()->json('data'))
+            ->where('trd_id', $serie)->keyBy('version_id');
+        $this->assertCount(2, $grupos);
+        $this->assertNotNull($grupos[$sinInscribir]['motivo']);
+        $this->postJson($url, ['trd_id' => $serie])->assertUnprocessable()->assertJsonValidationErrors('version_id');
+        $this->postJson($url, ['trd_id' => $serie, 'version_id' => $sinInscribir])->assertUnprocessable();
+        $items = $this->postJson($url, ['trd_id' => $serie, 'version_id' => $this->version])->assertCreated()->json('data.items');
+        $this->assertSame([$inscrito], array_column($items, 'expediente_id'));
+    }
+
+    public function test_retirar_el_rusd_impide_ejecutar_un_lote_firmado(): void
+    {
+        $this->rusd();
+        $serie = $this->serie();
+        $exp = $this->expediente($serie);
+        $lote = $this->proponer($serie);
+        $this->aprobarYFirmar($lote);
+        DB::table('clasificacion_documental_trd_versiones')->where('id', $this->version)->update(['rusd_inscrita' => false]);
+        $this->actingAs($this->ejecutor)->postJson("/api/archivo/eliminaciones/lotes/{$lote['id']}/ejecutar")
+            ->assertUnprocessable()->assertJsonValidationErrors('lote');
+        $this->assertDatabaseHas('ofi_archivo_eliminacion_lotes', ['id' => $lote['id'], 'estado' => 'por_ejecutar', 'ejecutado_at' => null]);
+        $this->assertDatabaseHas('ofi_archivo_expedientes', ['id' => $exp, 'estado' => 'en_disposicion']);
+        Storage::disk('archivo_expedientes')->assertExists("exp/{$exp}/folio0.pdf");
     }
 
     public function test_propone_la_serie_completa_y_publica_60_dias_habiles(): void
@@ -290,6 +334,80 @@ class EliminacionDocumentalTest extends TestCase
                 $this->assertStringContainsString('inmutables', $e->getMessage());
             }
         }
+    }
+
+    public function test_un_fallo_parcial_deja_el_acta_pendiente_y_solo_reintenta_el_archivo_fallido(): void
+    {
+        $this->rusd();
+        $serie = $this->serie();
+        $primero = 'tc-exp-22/primero.pdf';
+        $segundo = 'tc-exp-22/segundo.pdf';
+        $compartido = 'tc-exp-22/compartido.pdf';
+        $expediente = $this->expediente($serie, [$primero, $segundo, $compartido]);
+        $this->expediente($this->serie(['ct' => 1]), [$compartido]);
+        $lote = $this->proponer($serie);
+        $this->aprobarYFirmar($lote);
+
+        $disco = Storage::disk('archivo_expedientes');
+        $simulado = new class($disco->getDriver(), $disco->getAdapter(), $disco->getConfig()) extends FilesystemAdapter
+        {
+            public array $intentos = [];
+
+            public function delete($paths)
+            {
+                $this->intentos[] = $paths;
+
+                return count($this->intentos) === 2 ? false : parent::delete($paths);
+            }
+        };
+        Storage::set('archivo_expedientes', $simulado);
+
+        $url = "/api/archivo/eliminaciones/lotes/{$lote['id']}/ejecutar";
+        $acta = "/api/publico/eliminaciones/{$lote['codigo']}/acta";
+        $this->actingAs($this->ejecutor)->postJson($url)->assertStatus(409);
+        $this->get($acta)->assertNotFound();
+        $this->assertCount(2, $simulado->intentos);
+        [$borrado, $fallido] = $simulado->intentos;
+        $simulado->assertMissing($borrado);
+        $simulado->assertExists($fallido);
+        $simulado->assertExists($compartido);
+        $this->assertSame('en_disposicion', DB::table('ofi_archivo_expedientes')->where('id', $expediente)->value('estado'));
+        $this->assertSame('por_ejecutar', OfiArchivoEliminacionLote::findOrFail($lote['id'])->estado);
+        $this->assertDatabaseHas('ofi_archivo_depuraciones_digitales', ['accion' => 'eliminado', 'ruta_original' => $borrado]);
+        $this->assertDatabaseHas('ofi_archivo_depuraciones_digitales', ['accion' => 'eliminacion_fallida', 'ruta_original' => $fallido]);
+
+        $this->postJson($url)->assertOk()
+            ->assertJsonPath('data.estado', 'ejecutado')
+            ->assertJsonPath('data.items.0.archivos_borrados', 2)
+            ->assertJsonPath('data.items.0.archivos_compartidos', 1);
+        $this->assertSame([$borrado, $fallido, $fallido], $simulado->intentos);
+        $this->assertDatabaseHas('ofi_archivo_depuraciones_digitales', [
+            'accion' => 'eliminado',
+            'ruta_original' => $fallido,
+            'hash_sha256' => hash('sha256', "contenido {$fallido}"),
+        ]);
+        $simulado->assertMissing($fallido);
+        $simulado->assertExists($compartido);
+        app('auth')->forgetGuards();
+        $this->get($acta)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    public function test_un_archivo_ausente_no_se_contabiliza_como_borrado(): void
+    {
+        $this->rusd();
+        $serie = $this->serie();
+        $ausente = 'tc-exp-22/ausente.pdf';
+        $this->expediente($serie, [$ausente]);
+        $lote = $this->proponer($serie);
+        $this->aprobarYFirmar($lote);
+        Storage::disk('archivo_expedientes')->delete($ausente);
+
+        $this->actingAs($this->ejecutor)->postJson("/api/archivo/eliminaciones/lotes/{$lote['id']}/ejecutar")
+            ->assertOk()
+            ->assertJsonPath('data.items.0.archivos_borrados', 0);
+        $this->assertDatabaseHas('ofi_archivo_depuraciones_digitales', [
+            'accion' => 'eliminacion_ausente', 'ruta_original' => $ausente,
+        ]);
     }
 
     public function test_si_cambia_algo_antes_de_ejecutar_no_elimina_nada(): void

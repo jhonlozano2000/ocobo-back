@@ -26,6 +26,10 @@ class OfiArchivoExpediente extends Model
      */
     public const PERMISO_VER_TODOS = 'Gestion de Archivo -> Expedientes -> Ver Todos';
 
+    public const PERMISO_VER_RESERVADOS = 'Gestion de Archivo -> Expedientes -> Ver reservados';
+
+    public const NIVELES_RESTRINGIDOS = ['clasificado', 'reservado'];
+
     protected $fillable = [
         'numero_expediente',
         'nombre_expediente',
@@ -217,8 +221,10 @@ class OfiArchivoExpediente extends Model
 
     /**
      * B14: TRD que rige la retención y la disposición del expediente: la instantánea del
-     * cierre si la tiene; si no, la subserie actual o, sin subserie, la serie. B22: las
-     * instantáneas anteriores al método de selección lo toman de la TRD actual.
+     * cierre. La clasificación actual solo se usa mientras el expediente está abierto.
+     * B22: las instantáneas anteriores al método de selección lo toman de la TRD actual.
+     *
+     * @return ClasificacionDocumentalTRD|null Regla aplicable o ausencia de evidencia de cierre.
      */
     public function trdRetencion(): ?ClasificacionDocumentalTRD
     {
@@ -232,6 +238,10 @@ class OfiArchivoExpediente extends Model
             }
 
             return (new ClasificacionDocumentalTRD)->forceFill($datos->all());
+        }
+
+        if ($this->fecha_cierre || in_array($this->estado, ['cerrado', 'en_transferencia', 'en_disposicion', 'transferido', 'eliminado'], true)) {
+            return null;
         }
 
         return $this->subserie_trd_id ? ($this->subserieTrd ?? $this->serieTrd) : $this->serieTrd;
@@ -248,6 +258,7 @@ class OfiArchivoExpediente extends Model
      */
     public function scopeVisiblesPara(Builder $query, User $user): Builder
     {
+        $query->segunReserva($user);
         if (self::puedeVerTodos($user)) {
             return $query;
         }
@@ -260,6 +271,14 @@ class OfiArchivoExpediente extends Model
                 $q->orWhereIn('dependencia_id', $dependencias);
             }
         });
+    }
+
+    /** Complementa el alcance organizacional y conserva los expedientes históricos por clasificar. */
+    public function scopeSegunReserva(Builder $query, User $user): Builder
+    {
+        return $user->checkPermissionTo(self::PERMISO_VER_RESERVADOS)
+            ? $query
+            : $query->where(fn ($q) => $q->whereNull('nivel_acceso')->orWhere('nivel_acceso', 'publico'));
     }
 
     public static function puedeVerTodos(User $user): bool

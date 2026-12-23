@@ -37,6 +37,7 @@ class OfiArchivoIntegridadController extends Controller
             'revision:id,hash_esperado,hash_calculado',
             'resueltoPor:id,nombres,apellidos',
         ])
+            ->whereHas('expediente', fn ($q) => $q->segunReserva($request->user()))
             ->when($filtros['estado'] ?? null, fn ($q, $estado) => $q->where('estado', $estado))
             ->when($filtros['tipo'] ?? null, fn ($q, $tipo) => $q->where('tipo', $tipo))
             ->when($filtros['search'] ?? null, fn ($q, $search) => $q->whereHas('expediente', fn ($q) => $q
@@ -55,7 +56,8 @@ class OfiArchivoIntegridadController extends Controller
             'resolucion.min' => 'La explicación debe tener al menos :min caracteres.',
         ]);
 
-        $incidente = $this->integridad->resolver(OfiArchivoIntegridadIncidente::findOrFail($id), $datos['resolucion'], $request->user());
+        $visible = OfiArchivoIntegridadIncidente::whereHas('expediente', fn ($q) => $q->segunReserva($request->user()))->findOrFail($id);
+        $incidente = $this->integridad->resolver($visible, $datos['resolucion'], $request->user());
 
         return $this->successResponse($incidente->load('resueltoPor:id,nombres,apellidos'), 'Incidente resuelto');
     }
@@ -84,6 +86,7 @@ class OfiArchivoIntegridadController extends Controller
         ]);
 
         $pagina = OfiArchivoIntegridadVerificacion::with(['expediente:id,numero_expediente', 'usuario:id,nombres,apellidos'])
+            ->where(fn ($q) => $q->whereNull('expediente_id')->orWhereHas('expediente', fn ($exp) => $exp->segunReserva($request->user())))
             ->when($filtros['alcance'] ?? null, fn ($q, $alcance) => $q->where('alcance', $alcance))
             ->orderByDesc('iniciada_at')->orderByDesc('id')
             ->paginate($filtros['per_page'] ?? 15);

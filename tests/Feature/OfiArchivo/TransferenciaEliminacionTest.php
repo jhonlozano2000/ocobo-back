@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\OfiArchivo;
 
+use App\Models\OfiArchivo\OfiArchivoExpediente;
 use App\Models\User;
+use App\Services\OfiArchivo\CierreExpedienteService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -45,6 +47,8 @@ class TransferenciaEliminacionTest extends TestCase
             'a_g' => '2', 'a_c' => '3', 'ct' => 0, 'e' => 0, 'm_d' => 0, 's' => 0,
         ], $trd));
         $id = DB::table('ofi_archivo_expedientes')->insertGetId([
+            'trd_snapshot' => json_encode(app(CierreExpedienteService::class)
+                ->instantaneaTrd(new OfiArchivoExpediente(['serie_trd_id' => $serie]))),
             'numero_expediente' => 'EXP-'.uniqid(), 'nombre_expediente' => 'Prueba', 'anio' => 2010,
             'dependencia_id' => 1, 'serie_trd_id' => $serie, 'estado' => $estado,
             'fecha_apertura' => now()->subYears(20), 'usuario_apertura_id' => $this->archivista->id,

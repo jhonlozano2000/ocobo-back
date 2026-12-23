@@ -43,7 +43,7 @@ class ResumenReporteExpedientesTest extends TestCase
             ]);
         }
 
-        $reporte = app(ReportesService::class)->expedientes(['dependencia_id' => $depId]);
+        $reporte = app(ReportesService::class)->expedientes(['dependencia_id' => $depId], $user);
 
         $this->assertSame(['abiertos' => 2, 'cerrados' => 1, 'transferidos' => 2], $reporte['resumen']);
     }

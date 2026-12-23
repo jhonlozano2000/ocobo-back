@@ -16,6 +16,8 @@ class OfiArchivoExpedienteDocumento extends Model
 
     protected $table = 'ofi_archivo_expedientes_documentos';
 
+    protected $attributes = ['activo' => true];
+
     protected $fillable = [
         'expediente_id',
         'tipo',

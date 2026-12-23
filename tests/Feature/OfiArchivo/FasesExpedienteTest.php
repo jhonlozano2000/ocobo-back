@@ -4,6 +4,7 @@ namespace Tests\Feature\OfiArchivo;
 
 use App\Models\OfiArchivo\OfiArchivoExpediente;
 use App\Models\User;
+use App\Services\OfiArchivo\CierreExpedienteService;
 use App\Services\OfiArchivo\IndiceExpedienteService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -51,6 +52,8 @@ class FasesExpedienteTest extends TestCase
             'a_g' => '2', 'a_c' => '3', 'ct' => 1, 'e' => 0, 'm_d' => 0, 's' => 0,
         ]);
         $id = DB::table('ofi_archivo_expedientes')->insertGetId([
+            'trd_snapshot' => json_encode(app(CierreExpedienteService::class)
+                ->instantaneaTrd(new OfiArchivoExpediente(['serie_trd_id' => $serie]))),
             'numero_expediente' => 'B16-'.uniqid(), 'nombre_expediente' => 'Fases', 'anio' => 2015,
             'dependencia_id' => $this->dependencia, 'serie_trd_id' => $serie, 'estado' => 'cerrado',
             'fecha_apertura' => now()->subYears(12), 'usuario_apertura_id' => $this->archivista->id,

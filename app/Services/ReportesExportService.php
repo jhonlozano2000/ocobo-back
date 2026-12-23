@@ -172,6 +172,20 @@ class ReportesExportService
      */
     public function exportarPDF(array $data, string $nombre, ?string $orientacion = null): string
     {
+        $contenido = $this->renderizarPDF($data, $nombre, $orientacion);
+        $path = $this->generarRuta($nombre, 'pdf');
+        $bytes = file_put_contents($path, $contenido);
+
+        if ($bytes === false) {
+            throw new \RuntimeException('No se pudo generar el archivo PDF.');
+        }
+
+        return $path;
+    }
+
+    /** Renderiza el reporte con el membrete y pie institucional, sin crear un archivo temporal. */
+    public function renderizarPDF(array $data, string $nombre, ?string $orientacion = null): string
+    {
         $columnas = $this->columnas($data);
         $membrete = $this->membrete();
         $logo = $membrete['logo'];
@@ -192,6 +206,7 @@ class ReportesExportService
             ),
             'resumen' => $this->resumen($data),
             'nota' => $data['resumen']['Nota'] ?? null,
+            'detalles' => $data['detalles'] ?? [],
             'color' => '#'.self::COLOR_PRIMARIO,
         ]);
 
@@ -201,14 +216,7 @@ class ReportesExportService
         $pdf->render();
         $this->numerarPaginas($pdf->getDomPDF());
 
-        $path = $this->generarRuta($nombre, 'pdf');
-        $bytes = file_put_contents($path, $pdf->output());
-
-        if ($bytes === false) {
-            throw new \RuntimeException('No se pudo generar el archivo PDF.');
-        }
-
-        return $path;
+        return $pdf->output();
     }
 
     /** "Página N de M" a la derecha del pie; dompdf no resuelve counter(pages) en CSS. */

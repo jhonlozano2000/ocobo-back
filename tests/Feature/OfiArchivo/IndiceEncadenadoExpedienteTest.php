@@ -16,6 +16,8 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -61,9 +63,13 @@ class IndiceEncadenadoExpedienteTest extends TestCase
 
     private function folio(string $asunto): OfiArchivoExpedienteDocumento
     {
+        $path = 'folios/'.hash('sha256', $asunto);
+        Storage::disk('archivo_expedientes')->put($path, $asunto);
+
         return OfiArchivoExpedienteDocumento::create([
+            'archivo_path' => $path,
             'expediente_id' => $this->expediente->id, 'tipo' => 'tipo_documental', 'tipo_documental' => 'Acta',
-            'asunto' => $asunto, 'fecha_documento' => '2026-10-19', 'hash_sha256' => hash('sha256', $asunto), 'usuario_id' => $this->user->id, 'activo' => true, 'orden' => 0,
+            'asunto' => $asunto, 'fecha_documento' => '2026-10-19', 'hash_sha256' => hash('sha256', $asunto), 'usuario_id' => $this->user->id, 'orden' => 0,
             'tipo_documental_id' => 1,
         ]);
     }
@@ -139,6 +145,51 @@ class IndiceEncadenadoExpedienteTest extends TestCase
         $this->assertFalse($this->cadena()['integra']);
         $this->assertSame(['La huella del documento no coincide con la del índice'], $errores->where('numero_folio', 2)->pluck('motivo')->all());
         $this->assertSame(['Los datos de la fila fueron alterados'], $errores->where('numero_folio', 3)->pluck('motivo')->all());
+    }
+
+    public function test_no_firma_si_un_folio_carece_de_fila_encadenada(): void
+    {
+        $folio = $this->folio('Acta');
+        $sinIndice = $folio->replicate();
+        $sinIndice->numero_folio = 2;
+        $sinIndice->saveQuietly();
+        $this->postJson("/api/archivo/expedientes/{$this->expediente->id}/cerrar", ['motivo_cierre' => 'Fin'])
+            ->assertUnprocessable()->assertJsonValidationErrors('indice');
+        $this->assertSame('abierto', $this->expediente->fresh()->estado);
+        $this->assertNull($this->expediente->fresh()->hash_indice);
+        $this->assertDatabaseMissing('ofi_archivo_expediente_indice_versiones', ['expediente_id' => $this->expediente->id]);
+    }
+
+    public static function estadosDiscordantes(): array
+    {
+        return [
+            'documento activo e índice anulado' => [true],
+            'documento retirado e índice vigente' => [false],
+        ];
+    }
+
+    #[DataProvider('estadosDiscordantes')]
+    public function test_el_cierre_identifica_el_folio_con_estado_discordante(bool $documentoActivo): void
+    {
+        $this->folio('Acta de inicio');
+        $doc = $this->folio('Informe');
+        $this->assertTrue($this->cadena()['integra']);
+
+        if ($documentoActivo) {
+            OfiArchivoExpedienteIndice::where('documento_id', $doc->id)->update(['anulado_en' => now()]);
+        } else {
+            DB::table('ofi_archivo_expedientes_documentos')->where('id', $doc->id)->update(['activo' => false]);
+        }
+
+        $cadena = $this->cadena();
+        $this->assertFalse($cadena['integra']);
+        $this->assertSame([2], array_column($cadena['errores'], 'numero_folio'));
+        $this->postJson("/api/archivo/expedientes/{$this->expediente->id}/cerrar", ['motivo_cierre' => 'Fin'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.indice.0', fn ($mensaje) => str_contains($mensaje, 'Folio 2:'));
+        $this->assertSame('abierto', $this->expediente->fresh()->estado);
+        $this->assertNull($this->expediente->fresh()->hash_indice);
+        $this->assertDatabaseMissing('ofi_archivo_expediente_indice_versiones', ['expediente_id' => $this->expediente->id]);
     }
 
     public function test_la_entidad_activa_el_sello_de_tiempo_del_indice_en_config_varias(): void

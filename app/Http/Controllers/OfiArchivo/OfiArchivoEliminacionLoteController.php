@@ -51,9 +51,9 @@ class OfiArchivoEliminacionLoteController extends Controller
 
     public function proponer(Request $request): JsonResponse
     {
-        $datos = $request->validate(['trd_id' => 'required|integer']);
+        $datos = $request->validate(['trd_id' => 'required|integer', 'version_id' => 'nullable|integer|min:1']);
 
-        $lote = $this->eliminacion->proponer((int) $datos['trd_id'], $request->user());
+        $lote = $this->eliminacion->proponer((int) $datos['trd_id'], $request->user(), $datos['version_id'] ?? null);
 
         return $this->createdResponse($this->cargar($lote), "Lote {$lote->codigo} publicado hasta el {$lote->fin_publicacion->format('Y-m-d')}");
     }
@@ -113,6 +113,10 @@ class OfiArchivoEliminacionLoteController extends Controller
     {
         $lote = $this->eliminacion->ejecutar(OfiArchivoEliminacionLote::findOrFail($id), $request->user());
 
+        if ($lote->estado !== OfiArchivoEliminacionLote::EJECUTADO) {
+            return $this->conflictResponse('Quedan archivos sin confirmar. Reintente la eliminación pendiente. El acta sigue sin publicarse.');
+        }
+
         return $this->successResponse($this->cargar($lote), "Eliminación {$lote->codigo} ejecutada; el acta queda publicada");
     }
 
@@ -153,7 +157,7 @@ class OfiArchivoEliminacionLoteController extends Controller
     public static function pdf(OfiArchivoEliminacionLote $lote, string $cual): Response
     {
         $contenido = $lote->getRawOriginal($cual);
-        if (! $contenido) {
+        if (! $contenido || ($cual === 'acta' && $lote->estado !== OfiArchivoEliminacionLote::EJECUTADO)) {
             abort(404, $cual === 'acta' ? 'La eliminación aún no tiene acta' : 'El lote no tiene inventario');
         }
 

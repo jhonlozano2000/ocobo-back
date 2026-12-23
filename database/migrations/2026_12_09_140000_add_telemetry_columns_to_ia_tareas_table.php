@@ -10,10 +10,6 @@ return new class extends Migration
 {
     public function up(): void
     {
-        if (! Schema::hasTable('ia_tareas')) {
-            return;
-        }
-
         Schema::table('ia_tareas', function (Blueprint $table) {
             if (! Schema::hasColumn('ia_tareas', 'tipo')) {
                 $table->string('tipo', 32)->default('proyeccion')->after('user_id');
@@ -36,7 +32,9 @@ return new class extends Migration
             if (! Schema::hasColumn('ia_tareas', 'error_mensaje')) {
                 $table->string('error_mensaje', 255)->nullable()->after('tiempo_ejecucion_ms');
             }
-            $table->index(['tenant', 'user_id', 'estado'], 'ia_tareas_tenant_user_estado_idx');
+            if (! Schema::hasIndex('ia_tareas', 'ia_tareas_tenant_user_estado_idx')) {
+                $table->index(['tenant', 'user_id', 'estado'], 'ia_tareas_tenant_user_estado_idx');
+            }
         });
     }
 
@@ -47,7 +45,9 @@ return new class extends Migration
         }
 
         Schema::table('ia_tareas', function (Blueprint $table) {
-            $table->dropIndex('ia_tareas_tenant_user_estado_idx');
+            if (Schema::hasIndex('ia_tareas', 'ia_tareas_tenant_user_estado_idx')) {
+                $table->dropIndex('ia_tareas_tenant_user_estado_idx');
+            }
             foreach (['tipo', 'progreso', 'iniciado_at', 'finalizado_at', 'tiempo_cola_ms', 'tiempo_ejecucion_ms', 'error_mensaje'] as $col) {
                 if (Schema::hasColumn('ia_tareas', $col)) {
                     $table->dropColumn($col);
