@@ -379,20 +379,24 @@ class VentanillaRadicaReciController extends Controller
 
             $validatedData = $request->validated();
 
-            $num_radicado = $this->consecutivoService->reservarRecibido();
+            // El término de respuesta sale de la TRD (y puede recorrer subserie y serie padre). Se
+            // resuelve antes de reservar el consecutivo para no sostener el bloqueo del contador
+            // durante esas consultas: ese lock serializa toda la ventanilla hasta el commit.
+            $diasVencimiento = null;
+            if (isset($validatedData['dias_vencimiento']) && $validatedData['dias_vencimiento'] !== null) {
+                $diasVencimiento = $validatedData['dias_vencimiento'];
+            } elseif (! empty($validatedData['clasifica_documen_id'])) {
+                $diasVencimiento = ClasificacionDocumentalTRD::find($validatedData['clasifica_documen_id'])
+                    ?->getDiasVencimiento();
+            }
 
             $radicado = new VentanillaRadicaReci($validatedData);
-            $radicado->num_radicado = $num_radicado;
+            $radicado->num_radicado = $this->consecutivoService->reservarRecibido();
             $radicado->cod_verifica = $this->generarCodigoVerificacion();
             $radicado->usuario_crea = auth()->id();
 
-            if (isset($validatedData['dias_vencimiento']) && $validatedData['dias_vencimiento'] !== null) {
-                $radicado->dias_vencimiento = $validatedData['dias_vencimiento'];
-            } elseif (! empty($validatedData['clasifica_documen_id'])) {
-                $clasificacion = ClasificacionDocumentalTRD::find($validatedData['clasifica_documen_id']);
-                if ($clasificacion) {
-                    $radicado->dias_vencimiento = $clasificacion->getDiasVencimiento();
-                }
+            if ($diasVencimiento !== null) {
+                $radicado->dias_vencimiento = $diasVencimiento;
             }
 
             $radicado->save();
@@ -421,14 +425,63 @@ class VentanillaRadicaReciController extends Controller
             Cache::forget('ventanilla_recibidos_estadisticas');
             Cache::forget('ventanilla_pqrs_estadisticas');
 
-            $radicado->load(['archivos', 'tercero']);
+            $radicado->load(['archivos', 'clasificacionDocumental', 'tercero', 'medioRecepcion']);
 
+            // El radicado ya tiene número oficial: estos efectos no pueden degradar la respuesta.
+            $this->notificarYAuditarCreacion($radicado);
+
+            $responseData = [
+                'radicado' => $radicado,
+                'pqrs' => $pqrsCreada ? new PqrsResource($pqrsCreada) : null,
+            ];
+
+            return $this->successResponse(
+                $responseData,
+                'Radicación creada exitosamente'.($pqrsCreada ? ' con PQRS asociada' : ''),
+                201
+            );
+        } catch (\Exception $e) {
+            DB::rollBack();
+
+            if ($e instanceof ValidationException) {
+                throw $e;
+            }
+            if ($e instanceof HttpExceptionInterface) {
+                throw $e;
+            }
+            \Log::error('Error al crear radicado PQRS', [
+                'error' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'trace' => $e->getTraceAsString(),
+                'request_data' => $request->except(['password', 'token']),
+                'user_id' => auth()->id(),
+            ]);
+
+            // El detalle (SQL, rutas, clases) lo retiene errorResponse fuera de debug: CWE-209 / M08-16.
+            return $this->errorResponse(
+                'Error al crear la radicación',
+                $e->getMessage(),
+                500
+            );
+        }
+    }
+
+    /**
+     * Efectos posteriores al commit de la radicación: acuse de recibo al remitente, registro del
+     * acuse en el historial y auditoría.
+     *
+     * El radicado ya consumió el consecutivo oficial y es inmodificable, así que un fallo aquí se
+     * registra en log pero jamás convierte la radicación en un error: un 500 llevaría al funcionario
+     * de ventanilla a radicar de nuevo y el documento quedaría con dos números oficiales.
+     */
+    private function notificarYAuditarCreacion(VentanillaRadicaReci $radicado): void
+    {
+        try {
             // Un solo acuse de recibo al remitente (con adjuntos según configuración)
             $conAdjuntos = ConfigVarias::getNotificarRadicadoAlTercero();
-            $acuseEnviado = AcuseReciboHelper::enviar($radicado, 'recibida', $conAdjuntos);
 
-            // Registrar el acuse en el historial / línea de tiempo
-            if ($acuseEnviado) {
+            if (AcuseReciboHelper::enviar($radicado, 'recibida', $conAdjuntos)) {
                 VentanillaRadicaHistorialNotificacion::create([
                     'radicado_id' => $radicado->id,
                     'tipo' => 'acuse',
@@ -439,41 +492,15 @@ class VentanillaRadicaReciController extends Controller
             }
 
             $this->auditVentanilla($radicado, 'created', $radicado->num_radicado);
-
-            $response = $radicado->load(['clasificacionDocumental', 'tercero', 'medioRecepcion']);
-
-            $responseData = [
-                'radicado' => $response,
-                'pqrs' => $pqrsCreada ? new PqrsResource($pqrsCreada) : null,
-            ];
-
-            return $this->successResponse(
-                $responseData,
-                'Radicación creada exitosamente'.($pqrsCreada ? ' con PQRS asociada' : ''),
-                201
-            );
-        } catch (\Exception $e) {
-            if ($e instanceof ValidationException) {
-                throw $e;
-            }
-            if ($e instanceof HttpExceptionInterface) {
-                throw $e;
-            }
-            DB::rollBack();
-            \Log::error('Error al crear radicado PQRS', [
+        } catch (\Throwable $e) {
+            \Log::error('Radicado creado; fallaron los efectos posteriores al commit', [
+                'radicado_id' => $radicado->id,
+                'num_radicado' => $radicado->num_radicado,
                 'error' => $e->getMessage(),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
-                'trace' => $e->getTraceAsString(),
-                'request_data' => $request->except(['password', 'token']),
                 'user_id' => auth()->id(),
             ]);
-
-            return $this->errorResponse(
-                'Error al crear la radicación: '.$e->getMessage(),
-                $e->getMessage(),
-                500
-            );
         }
     }
 

@@ -175,6 +175,7 @@ use Tests\Feature\VentanillaUnica\PermisoPaseCompartirRecibidosTest;
 use Tests\Feature\VentanillaUnica\ProrrogaPqrsTest;
 use Tests\Feature\VentanillaUnica\ProximoAVencerDiasHabilesTest;
 use Tests\Feature\VentanillaUnica\RadicadoInternoDependenciaOrigenTest;
+use Tests\Feature\VentanillaUnica\RadicadoRecibidoPqrsAtomicoTest;
 use Tests\Feature\VentanillaUnica\RadicadoRespuestaEliminarTest;
 use Tests\Feature\VentanillaUnica\RadicarEmailDesdeImapTest;
 use Tests\Feature\VentanillaUnica\ReservaIdentidadPqrsTest;
@@ -406,6 +407,7 @@ return [
     ProrrogaPqrsTest::class,
     ProximoAVencerDiasHabilesTest::class,
     RadicadoInternoDependenciaOrigenTest::class,
+    RadicadoRecibidoPqrsAtomicoTest::class,
     RadicadoRespuestaEliminarTest::class,
     RadicarEmailDesdeImapTest::class,
     ReservaIdentidadPqrsTest::class,
