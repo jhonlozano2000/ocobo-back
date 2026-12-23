@@ -5,6 +5,7 @@ namespace Tests\Feature\VentanillaUnica;
 use App\Models\User;
 use App\Models\VentanillaUnica\Recibidos\RadicadoRespuesta;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -17,28 +18,35 @@ class RadicadoRespuestaEliminarTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private function usuario(): User
+    private function usuario(bool $veTodos = false): User
     {
         $permiso = 'Radicar -> Cores. Recibida -> Eliminar';
         Permission::findOrCreate($permiso, 'web');
         $user = User::factory()->create(['estado' => 1]);
         $user->givePermissionTo($permiso);
 
+        if ($veTodos) {
+            $user->givePermissionTo(Permission::findOrCreate('Radicar -> Cores. Recibida -> Ver Todos', 'web'));
+        }
+
         return $user;
     }
 
     private function respuesta(User $autor): RadicadoRespuesta
     {
-        // El radicado no es relevante para estas pruebas
+        // El radicado tiene que existir y ser visible para el autor: desde M01-10 el borrado
+        // también valida el ABAC del radicado, no solo la autoría de la respuesta.
         Schema::disableForeignKeyConstraints();
-        $respuesta = RadicadoRespuesta::create([
-            'radicado_id' => 999999,
-            'titulo' => 'Borrador M01-09',
-            'user_crea_id' => $autor->id,
+        $radicadoId = DB::table('ventanilla_radica_reci')->insertGetId([
+            'num_radicado' => 'M0109-'.uniqid(), 'medio_recep_id' => 1, 'usuario_crea' => $autor->id,
         ]);
         Schema::enableForeignKeyConstraints();
 
-        return $respuesta;
+        return RadicadoRespuesta::create([
+            'radicado_id' => $radicadoId,
+            'titulo' => 'Borrador M01-09',
+            'user_crea_id' => $autor->id,
+        ]);
     }
 
     public function test_el_autor_elimina_su_respuesta(): void
@@ -55,7 +63,9 @@ class RadicadoRespuestaEliminarTest extends TestCase
     {
         $respuesta = $this->respuesta($this->usuario());
 
-        $this->actingAs($this->usuario())->deleteJson('/api/ventanilla/radica-recibida/respuestas/'.$respuesta->id)->assertForbidden();
+        // Con "Ver Todos" el ABAC del radicado lo deja pasar, así que lo que bloquea aquí es la
+        // autoría: es el caso que M01-09 vigila. Sin ese permiso la respuesta sería 404 (M01-10).
+        $this->actingAs($this->usuario(veTodos: true))->deleteJson('/api/ventanilla/radica-recibida/respuestas/'.$respuesta->id)->assertForbidden();
 
         $this->assertNotNull($respuesta->fresh());
     }

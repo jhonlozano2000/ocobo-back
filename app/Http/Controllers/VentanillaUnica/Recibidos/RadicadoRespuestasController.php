@@ -95,6 +95,15 @@ class RadicadoRespuestasController extends Controller
     {
         $respuesta = RadicadoRespuesta::findOrFail($id);
 
+        // M01-10: la ruta va por id de respuesta, así que el ABAC del radicado se valida aquí, igual
+        // que en show() y update(). Ser autor no basta: la jerarquía es mutable y quien cambia de
+        // dependencia (o pierde el radicado en un pase) conserva user_crea_id sobre respuestas que
+        // ya no puede ver. El orden importa: si la autoría se evaluara primero, el 403 le revelaría
+        // a un ajeno que la respuesta existe.
+        if (! AccesoRadicado::permitido(Auth::user(), 'recibido', $respuesta->radicado_id)) {
+            abort(404, 'Respuesta no encontrada');
+        }
+
         if ((int) $respuesta->user_crea_id !== (int) Auth::id()) {
             return $this->errorResponse('No puedes eliminar esta respuesta', null, 403);
         }

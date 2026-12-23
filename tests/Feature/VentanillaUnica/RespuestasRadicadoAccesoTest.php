@@ -28,7 +28,7 @@ class RespuestasRadicadoAccesoTest extends TestCase
 
         $this->autor = User::factory()->create(['estado' => 1]);
         $this->otro = User::factory()->create(['estado' => 1]);
-        foreach (['Mostrar', 'Editar'] as $accion) {
+        foreach (['Mostrar', 'Editar', 'Eliminar'] as $accion) {
             $permiso = Permission::findOrCreate('Radicar -> Cores. Recibida -> '.$accion, 'web');
             $this->autor->givePermissionTo($permiso);
             $this->otro->givePermissionTo($permiso);
@@ -70,5 +70,29 @@ class RespuestasRadicadoAccesoTest extends TestCase
         $this->actingAs($this->autor)->putJson("/api/ventanilla/radica-recibida/respuestas/{$respuesta->id}", ['titulo' => 'Cambiado'])->assertOk();
 
         $this->assertSame('Cambiado', $respuesta->fresh()->titulo);
+    }
+
+    public function test_usuario_sin_acceso_al_radicado_no_elimina_la_respuesta(): void
+    {
+        $respuesta = $this->respuesta();
+
+        $this->actingAs($this->otro)->deleteJson("/api/ventanilla/radica-recibida/respuestas/{$respuesta->id}")->assertNotFound();
+
+        $this->assertNotNull($respuesta->fresh(), 'Sin acceso al radicado no se borra su respuesta.');
+    }
+
+    public function test_el_autor_que_perdio_el_acceso_al_radicado_ya_no_la_elimina(): void
+    {
+        $respuesta = $this->respuesta();
+
+        // El autor conserva user_crea_id, pero el radicado pasa a otra dependencia: la autoría no
+        // puede sobrevivir a la pérdida de visibilidad jerárquica.
+        DB::table('ventanilla_radica_reci')
+            ->where('id', $respuesta->radicado_id)
+            ->update(['usuario_crea' => $this->otro->id]);
+
+        $this->actingAs($this->autor)->deleteJson("/api/ventanilla/radica-recibida/respuestas/{$respuesta->id}")->assertNotFound();
+
+        $this->assertNotNull($respuesta->fresh());
     }
 }
