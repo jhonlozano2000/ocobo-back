@@ -38,11 +38,25 @@ if [[ ${metadata[1]} == file ]]; then
     [[ $(realpath -e "$sessions") == "$api/storage/framework/sessions" && ! -L $sessions ]]
 fi
 # Reanudar con el respaldo original y comprobar el acceso antes de rotar cuentas.
-backup=/var/backups/ocobo-demo-privada.5hIVUvBi
-[[ -d $backup && ! -L $backup ]]
-cmp -s "$backup/users" "$auth"
-cmp -s "$backup/50-release.conf" "$override"
-gzip -t "$backup/database.sql.gz"
+# El resguardo se identifica por coincidir con el estado vivo (htpasswd y override), no por el
+# sufijo aleatorio que mktemp le dio a una corrida concreta de restringir-demo.sh: ese sufijo
+# cambia en cada cierre y dejaba esta vía de reanudación inservible. Se exige coincidencia única:
+# aquí se escribe y de aquí sale el objetivo de reversión, así que la ambigüedad no se resuelve sola.
+shopt -s nullglob
+candidatos=()
+for dir in /var/backups/ocobo-demo-privada.*/; do
+    dir=${dir%/}
+    [[ -d $dir && ! -L $dir ]] || continue
+    cmp -s "$dir/users" "$auth" || continue
+    cmp -s "$dir/50-release.conf" "$override" || continue
+    gzip -t "$dir/database.sql.gz" 2>/dev/null || continue
+    candidatos+=("$dir")
+done
+shopt -u nullglob
+[[ ${#candidatos[@]} == 1 ]] ||
+    { printf 'Se esperaba un unico resguardo que coincida con el estado vivo; hay %s.\n' "${#candidatos[@]}"; exit 1; }
+backup=${candidatos[0]}
+printf 'Resguardo: %s\n' "$backup"
 [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "https://$domain/es/login") == 401 ]]
 printf 'header = "Authorization: Basic %s"\n' "$(printf '%s' "equipo-demo:$gate_password" | base64 -w0)" |
     curl --config - -fsS --max-time 10 "https://$domain/es/login" -o /dev/null
