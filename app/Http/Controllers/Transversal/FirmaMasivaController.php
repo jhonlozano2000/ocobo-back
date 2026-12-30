@@ -123,6 +123,11 @@ class FirmaMasivaController extends Controller
         $documentableId = $item['documentable_id'];
         $otp = $item['otp'];
 
+        // Las guardas de abajo corren antes de abrir la transaccion y su fallo debe seguir
+        // reportandose como documento fallido sin abortar el lote, asi que el catch no puede
+        // revertir a ciegas: solo revierte si esta llamada alcanzo a abrir la transaccion.
+        $transaccionAbierta = false;
+
         try {
             // M06-02: solo el firmante designado (el OTP del lote ya se validó en firmarMasivo)
             if (! $this->firmaService->esFirmanteDesignado($documentableType, (int) $documentableId, $user->id)) {
@@ -145,6 +150,7 @@ class FirmaMasivaController extends Controller
             }
 
             DB::beginTransaction();
+            $transaccionAbierta = true;
 
             // 1. Resolver documento
             $documento = null;
@@ -227,13 +233,16 @@ class FirmaMasivaController extends Controller
             ];
 
         } catch (\Exception $e) {
+            if ($transaccionAbierta) {
+                DB::rollBack();
+            }
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             Log::error('Error en firma masiva', [
                 'user_id' => $user->id,

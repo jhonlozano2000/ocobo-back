@@ -1668,14 +1668,10 @@ class VentanillaPqrsController extends Controller
 
                 return $this->successResponse($eliminados, count($eliminados).' PQRS eliminadas exitosamente');
             } catch (\Exception $e) {
+                // Revertir y relanzar: el catch externo decide la respuesta. Las tres ramas
+                // anteriores relanzaban lo mismo, asi que distinguir el tipo aqui no aportaba.
                 DB::rollBack();
 
-                if ($e instanceof ValidationException) {
-                    throw $e;
-                }
-                if ($e instanceof HttpExceptionInterface) {
-                    throw $e;
-                }
                 throw $e;
             }
         } catch (\Exception $e) {

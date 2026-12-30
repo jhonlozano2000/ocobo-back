@@ -38,14 +38,14 @@ class VentanillaRadicaInternoResponsableController extends Controller
     public function store(Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $validated = $request->validate([
                 'radica_interno_id' => 'required|integer|exists:ventanilla_radica_internos,id',
                 'users_cargos_id' => 'required|integer|exists:users_cargos,id',
                 'custodio' => 'sometimes|boolean',
                 'fechor_visto' => 'nullable|date',
             ]);
-
-            DB::beginTransaction();
 
             $responsable = VentanillaRadicaInternoResponsable::create($validated);
 
@@ -91,14 +91,14 @@ class VentanillaRadicaInternoResponsableController extends Controller
     public function update($id, Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $validated = $request->validate([
                 'radica_interno_id' => 'sometimes|integer|exists:ventanilla_radica_internos,id',
                 'users_cargos_id' => 'sometimes|integer|exists:users_cargos,id',
                 'custodio' => 'sometimes|boolean',
                 'fechor_visto' => 'nullable|date',
             ]);
-
-            DB::beginTransaction();
 
             $responsable = VentanillaRadicaInternoResponsable::find($id);
 
@@ -205,13 +205,14 @@ class VentanillaRadicaInternoResponsableController extends Controller
 
             return $this->successResponse(null, 'Responsable eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar el responsable', $e->getMessage(), 500);
         }
@@ -253,13 +254,14 @@ class VentanillaRadicaInternoResponsableController extends Controller
 
             return $this->errorResponse('Error de validación', $e->errors(), 422);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al asignar responsables', $e->getMessage(), 500);
         }

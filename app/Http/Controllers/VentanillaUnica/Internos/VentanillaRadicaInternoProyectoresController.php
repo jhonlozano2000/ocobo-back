@@ -97,12 +97,12 @@ class VentanillaRadicaInternoProyectoresController extends Controller
     public function store(Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $validated = $request->validate([
                 'radica_interno_id' => 'required|integer|exists:ventanilla_radica_internos,id',
                 'users_cargos_id' => 'required|integer|exists:users_cargos,id',
             ]);
-
-            DB::beginTransaction();
 
             $proyector = VentanillaRadicaInternoProyectores::create($validated);
 
@@ -232,12 +232,12 @@ class VentanillaRadicaInternoProyectoresController extends Controller
     public function update($id, Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $validated = $request->validate([
                 'radica_interno_id' => 'sometimes|integer|exists:ventanilla_radica_internos,id',
                 'users_cargos_id' => 'sometimes|integer|exists:users_cargos,id',
             ]);
-
-            DB::beginTransaction();
 
             $proyector = VentanillaRadicaInternoProyectores::find($id);
 
@@ -303,13 +303,14 @@ class VentanillaRadicaInternoProyectoresController extends Controller
 
             return $this->successResponse(null, 'Proyector eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar el proyector', $e->getMessage(), 500);
         }
@@ -430,13 +431,14 @@ class VentanillaRadicaInternoProyectoresController extends Controller
 
             return $this->errorResponse('Error de validación', $e->errors(), 422);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al asignar proyectores', $e->getMessage(), 500);
         }

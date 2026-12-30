@@ -94,13 +94,13 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
     public function store(Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $validated = $request->validate([
                 'radica_interno_id' => 'required|integer|exists:ventanilla_radica_internos,id',
                 'users_cargos_id' => 'required|integer|exists:users_cargos,id',
                 'fechor_visto' => 'nullable|date',
             ]);
-
-            DB::beginTransaction();
 
             $destinatario = VentanillaRadicaInternoDestinatarios::create($validated);
 
@@ -282,13 +282,13 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
     public function update($id, Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $validated = $request->validate([
                 'radica_interno_id' => 'sometimes|integer|exists:ventanilla_radica_internos,id',
                 'users_cargos_id' => 'sometimes|integer|exists:users_cargos,id',
                 'fechor_visto' => 'nullable|date',
             ]);
-
-            DB::beginTransaction();
 
             $destinatario = VentanillaRadicaInternoDestinatarios::find($id);
 
@@ -354,13 +354,14 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
 
             return $this->successResponse(null, 'Destinatario eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar el destinatario', $e->getMessage(), 500);
         }
@@ -400,13 +401,14 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
 
             return $this->errorResponse('Error de validación', $e->errors(), 422);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al asignar destinatarios', $e->getMessage(), 500);
         }

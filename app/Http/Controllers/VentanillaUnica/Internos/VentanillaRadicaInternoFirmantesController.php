@@ -57,6 +57,8 @@ class VentanillaRadicaInternoFirmantesController extends Controller
     public function store(Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $request->validate([
                 'firmantes' => 'required|array|min:1',
                 'firmantes.*' => 'required|integer|exists:users,id',
@@ -66,8 +68,6 @@ class VentanillaRadicaInternoFirmantesController extends Controller
                 'firmantes.min' => 'Debe asignar al menos un firmante.',
                 'firmantes.*.exists' => 'El firmante no existe.',
             ]);
-
-            DB::beginTransaction();
 
             $firmasCreadas = [];
 
@@ -123,6 +123,8 @@ class VentanillaRadicaInternoFirmantesController extends Controller
     public function assignToRadicado($radica_interno_id, Request $request)
     {
         try {
+            DB::beginTransaction();
+
             $request->validate([
                 'firmantes' => 'required|array|min:1',
                 'firmantes.*' => 'required|integer|exists:users,id',
@@ -130,8 +132,6 @@ class VentanillaRadicaInternoFirmantesController extends Controller
                 'firmantes.required' => 'Se debe enviar un array de firmantes.',
                 'firmantes.*.exists' => 'El firmante no existe.',
             ]);
-
-            DB::beginTransaction();
 
             $firmasCreadas = [];
 
@@ -233,13 +233,14 @@ class VentanillaRadicaInternoFirmantesController extends Controller
 
             return $this->errorResponse('Error de validación', $e->errors(), 422);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al actualizar el firmante', $e->getMessage(), 500);
         }
@@ -261,13 +262,14 @@ class VentanillaRadicaInternoFirmantesController extends Controller
 
             return $this->successResponse(null, 'Firmante eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar el firmante', $e->getMessage(), 500);
         }

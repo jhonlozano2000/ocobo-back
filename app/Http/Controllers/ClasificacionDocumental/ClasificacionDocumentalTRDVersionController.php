@@ -275,13 +275,15 @@ class ClasificacionDocumentalTRDVersionController extends Controller
      */
     public function aprobarVersion(AprobarTRDVersionRequest $request, $dependenciaId)
     {
-        try {
-            // Verificar que el usuario tiene la habilidad Jefe de Archivo (rol o permiso)
-            $user = auth()->user();
-            if (! $user->can('Jefe de Archivo')) {
-                return $this->errorResponse('No tiene permisos para aprobar versiones TRD. Solo el Jefe de Archivo puede realizar esta acción.', null, 403);
-            }
+        // Verificar que el usuario tiene la habilidad Jefe de Archivo (rol o permiso)
+        // La guarda va antes del try: dentro, el catch revierte la transaccion de entrada y
+        // esta solo debe existir cuando ya se autorizo la aprobacion.
+        $user = auth()->user();
+        if (! $user->can('Jefe de Archivo')) {
+            return $this->errorResponse('No tiene permisos para aprobar versiones TRD. Solo el Jefe de Archivo puede realizar esta acción.', null, 403);
+        }
 
+        try {
             DB::beginTransaction();
 
             // M10-09: se bloquean todas las versiones de la dependencia (en orden de id, para no generar
@@ -357,13 +359,14 @@ class ClasificacionDocumentalTRDVersionController extends Controller
 
             return $this->successResponse(null, 'Versión aprobada exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al aprobar la versión', $e->getMessage(), 500);
         }
