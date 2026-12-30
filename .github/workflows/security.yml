@@ -29,8 +29,10 @@ jobs:
         run: composer check-platform-reqs
       - name: Audit locked dependencies
         run: composer audit --locked --no-interaction
+      - name: Pint (PSR-12)
+        run: vendor/bin/pint --test
       - name: Run database-free unit tests
         run: php vendor/phpunit/phpunit/phpunit --testsuite Unit --display-phpunit-deprecations
 
-      # La integración completa se ejecuta sobre ocobo_back de desarrollo con rollback.
+# La integración completa se ejecuta sobre ocobo_back de desarrollo con rollback.
       # Este workflow no crea otra BD, no migra, no usa JWT ni despliega a producción.
