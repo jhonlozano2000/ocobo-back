@@ -135,6 +135,7 @@ use Tests\Feature\Seguridad\InspectorArchivosTest;
 use Tests\Feature\Seguridad\JefeDeArchivoHabilidadTest;
 use Tests\Feature\Seguridad\LimitesSolicitudesTest;
 use Tests\Feature\Transversal\HistorialNotificacionesTest;
+use Tests\Feature\Transversal\TransaccionesAbiertasTest;
 use Tests\Feature\VentanillaUnica\AccesoAsignacionesTest;
 use Tests\Feature\VentanillaUnica\AccesoPqrsTest;
 use Tests\Feature\VentanillaUnica\AccesoRadicadosEnviadosTest;
@@ -368,6 +369,7 @@ return [
     JefeDeArchivoHabilidadTest::class,
     LimitesSolicitudesTest::class,
     HistorialNotificacionesTest::class,
+    TransaccionesAbiertasTest::class,
     AccesoAsignacionesTest::class,
     AccesoPqrsTest::class,
     AccesoRadicadosEnviadosTest::class,
