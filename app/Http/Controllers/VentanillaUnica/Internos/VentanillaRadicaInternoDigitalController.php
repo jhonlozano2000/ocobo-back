@@ -38,12 +38,16 @@ class VentanillaRadicaInternoDigitalController extends Controller
             $radicado = VentanillaRadicaInterno::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado interno no encontrado', null, 404);
             }
 
             $archivo = $request->file('archivo_digital');
 
             if (! $archivo) {
+                DB::rollBack();
+
                 return $this->errorResponse('No se encontró archivo para subir', null, 400);
             }
 
@@ -62,6 +66,8 @@ class VentanillaRadicaInternoDigitalController extends Controller
             );
 
             if (! $uploadData) {
+                DB::rollBack();
+
                 return $this->errorResponse('No se pudo procesar el archivo', null, 400);
             }
 

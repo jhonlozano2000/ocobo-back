@@ -266,6 +266,8 @@ class PermisosVentanillaUnicaController extends Controller
 
             // Verificar que el usuario tenga permisos en la ventanilla
             if (! $ventanilla->usuariosPermitidos()->where('user_id', $usuarioId)->exists()) {
+                DB::rollBack();
+
                 return $this->warningResponse('El usuario no tiene permisos en esta ventanilla');
             }
 

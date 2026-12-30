@@ -214,6 +214,8 @@ class VentanillaRadicaInternoFirmantesController extends Controller
             $firma = VentanillaRadicaInternoFirmantes::find($id);
 
             if (! $firma) {
+                DB::rollBack();
+
                 return $this->errorResponse('Firmante no encontrado', null, 404);
             }
 
@@ -254,6 +256,8 @@ class VentanillaRadicaInternoFirmantesController extends Controller
             $firma = VentanillaRadicaInternoFirmantes::find($id);
 
             if (! $firma) {
+                DB::rollBack();
+
                 return $this->errorResponse('Firmante no encontrado', null, 404);
             }
 

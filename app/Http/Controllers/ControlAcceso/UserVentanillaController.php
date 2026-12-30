@@ -158,6 +158,8 @@ class UserVentanillaController extends Controller
                 ->first();
 
             if ($existingAssignment) {
+                DB::rollBack();
+
                 return $this->conflictResponse('El usuario ya tiene asignada esta ventanilla');
             }
 
@@ -302,6 +304,8 @@ class UserVentanillaController extends Controller
                     ->first();
 
                 if ($existingAssignment) {
+                    DB::rollBack();
+
                     return $this->conflictResponse('El usuario ya tiene asignada esta ventanilla');
                 }
             }

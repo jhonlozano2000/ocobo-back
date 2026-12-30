@@ -216,6 +216,8 @@ class VentanillaRadicaReciAdjuntosController extends Controller
                 ->first();
 
             if (! $archivo) {
+                DB::rollBack();
+
                 return $this->errorResponse('Archivo no encontrado', null, 404);
             }
 

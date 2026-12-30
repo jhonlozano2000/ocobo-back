@@ -373,10 +373,14 @@ class VentanillaUnicaController extends Controller
 
             // Verificar si tiene dependencias antes de eliminar
             if ($ventanilla->usuariosPermitidos()->count() > 0) {
+                DB::rollBack();
+
                 return $this->warningResponse('No se puede eliminar la ventanilla porque tiene usuarios asignados');
             }
 
             if ($ventanilla->tiposDocumentales()->count() > 0) {
+                DB::rollBack();
+
                 return $this->warningResponse('No se puede eliminar la ventanilla porque tiene tipos documentales configurados');
             }
 

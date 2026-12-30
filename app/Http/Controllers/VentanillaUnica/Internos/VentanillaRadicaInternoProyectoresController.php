@@ -242,6 +242,8 @@ class VentanillaRadicaInternoProyectoresController extends Controller
             $proyector = VentanillaRadicaInternoProyectores::find($id);
 
             if (! $proyector) {
+                DB::rollBack();
+
                 return $this->errorResponse('Proyector no encontrado', null, 404);
             }
 
@@ -294,6 +296,8 @@ class VentanillaRadicaInternoProyectoresController extends Controller
             $proyector = VentanillaRadicaInternoProyectores::find($id);
 
             if (! $proyector) {
+                DB::rollBack();
+
                 return $this->errorResponse('Proyector no encontrado', null, 404);
             }
 
@@ -385,6 +389,8 @@ class VentanillaRadicaInternoProyectoresController extends Controller
             $radicado = VentanillaRadicaInterno::find($radica_interno_id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado interno no encontrado', null, 404);
             }
 

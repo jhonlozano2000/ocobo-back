@@ -39,6 +39,8 @@ class VentanillaRadicaEnviadosDigitalController extends Controller
             $radicado = VentanillaRadicaEnviados::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado enviado no encontrado', null, 404);
             }
 
@@ -61,6 +63,8 @@ class VentanillaRadicaEnviadosDigitalController extends Controller
             );
 
             if (! $uploadData) {
+                DB::rollBack();
+
                 return $this->errorResponse('No se pudo procesar el archivo', null, 400);
             }
 
@@ -157,6 +161,8 @@ class VentanillaRadicaEnviadosDigitalController extends Controller
             $radicado = VentanillaRadicaEnviados::find($id);
 
             if (! $radicado || ! $radicado->archivo_digital) {
+                DB::rollBack();
+
                 return $this->errorResponse('Archivo no encontrado', null, 404);
             }
 

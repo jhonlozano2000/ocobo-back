@@ -535,6 +535,8 @@ class VentanillaRadicaInternoController extends Controller
             $radicado = VentanillaRadicaInterno::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado interno no encontrado', null, 404);
             }
 
@@ -877,6 +879,8 @@ class VentanillaRadicaInternoController extends Controller
             $radicado = VentanillaRadicaInterno::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado interno no encontrado', null, 404);
             }
 
@@ -914,6 +918,8 @@ class VentanillaRadicaInternoController extends Controller
             $radicado = VentanillaRadicaInterno::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado interno no encontrado', null, 404);
             }
 
@@ -924,6 +930,8 @@ class VentanillaRadicaInternoController extends Controller
             ]);
 
             if (! $request->filled('fec_docu')) {
+                DB::rollBack();
+
                 return $this->errorResponse('No se proporcionó fecha para actualizar', null, 422);
             }
 

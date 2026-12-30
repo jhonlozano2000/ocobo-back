@@ -103,6 +103,8 @@ class VentanillaRadicaInternoResponsableController extends Controller
             $responsable = VentanillaRadicaInternoResponsable::find($id);
 
             if (! $responsable) {
+                DB::rollBack();
+
                 return $this->errorResponse('Responsable no encontrado', null, 404);
             }
 
@@ -196,6 +198,8 @@ class VentanillaRadicaInternoResponsableController extends Controller
             $responsable = VentanillaRadicaInternoResponsable::find($id);
 
             if (! $responsable) {
+                DB::rollBack();
+
                 return $this->errorResponse('Responsable no encontrado', null, 404);
             }
 
@@ -226,6 +230,8 @@ class VentanillaRadicaInternoResponsableController extends Controller
             $radicado = VentanillaRadicaInterno::find($radica_interno_id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado interno no encontrado', null, 404);
             }
 

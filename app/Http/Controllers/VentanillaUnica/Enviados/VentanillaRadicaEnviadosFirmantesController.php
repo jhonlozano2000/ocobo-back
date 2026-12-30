@@ -63,6 +63,8 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
             $firmasData = $request->validated()['firmas'] ?? [];
 
             if (empty($firmasData)) {
+                DB::rollBack();
+
                 return $this->errorResponse('Se debe enviar un array de firmantes no vacío', null, 400);
             }
 
@@ -71,6 +73,8 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
             foreach ($firmasData as $item) {
                 $radicaEnviadoId = $item['radica_enviado_id'] ?? $request->route('radica_enviado_id');
                 if (! $radicaEnviadoId) {
+                    DB::rollBack();
+
                     return $this->errorResponse('Cada firmante debe incluir radica_enviado_id', null, 400);
                 }
 
@@ -127,6 +131,8 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
             $firmasData = $request->validated()['firmas'] ?? [];
 
             if (empty($firmasData)) {
+                DB::rollBack();
+
                 return $this->errorResponse('Se debe enviar un array de firmantes no vacío', null, 400);
             }
 
@@ -212,6 +218,8 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
             $firma = VentanillaRadicaEnviadosFirmas::find($id);
 
             if (! $firma) {
+                DB::rollBack();
+
                 return $this->errorResponse('Firmante no encontrado', null, 404);
             }
 
@@ -250,6 +258,8 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
             $firma = VentanillaRadicaEnviadosFirmas::find($id);
 
             if (! $firma) {
+                DB::rollBack();
+
                 return $this->errorResponse('Firmante no encontrado', null, 404);
             }
 

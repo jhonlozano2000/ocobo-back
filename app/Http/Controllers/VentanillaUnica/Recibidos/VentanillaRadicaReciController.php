@@ -1056,6 +1056,8 @@ class VentanillaRadicaReciController extends Controller
             $radicado = VentanillaRadicaReci::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicación no encontrada', null, 404);
             }
 
@@ -1363,6 +1365,8 @@ class VentanillaRadicaReciController extends Controller
             $radicado = VentanillaRadicaReci::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicación no encontrada', null, 404);
             }
 
@@ -1370,6 +1374,8 @@ class VentanillaRadicaReciController extends Controller
             $responsableVisto = $radicado->responsables()->whereNotNull('fechor_visto')->exists();
 
             if ($responsableVisto) {
+                DB::rollBack();
+
                 return $this->errorResponse(
                     'No se puede editar el asunto porque al menos un responsable ya ha visto el documento',
                     null,
@@ -1424,6 +1430,8 @@ class VentanillaRadicaReciController extends Controller
             $radicado = VentanillaRadicaReci::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado no encontrado', null, 404);
             }
 

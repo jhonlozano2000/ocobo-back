@@ -167,6 +167,8 @@ class UserSedeController extends Controller
                 ->first();
 
             if ($existingRelation) {
+                DB::rollBack();
+
                 return $this->warningResponse('La relación usuario-sede ya existe');
             }
 

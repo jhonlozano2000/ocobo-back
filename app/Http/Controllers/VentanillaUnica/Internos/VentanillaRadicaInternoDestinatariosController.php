@@ -293,6 +293,8 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
             $destinatario = VentanillaRadicaInternoDestinatarios::find($id);
 
             if (! $destinatario) {
+                DB::rollBack();
+
                 return $this->errorResponse('Destinatario no encontrado', null, 404);
             }
 
@@ -345,6 +347,8 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
             $destinatario = VentanillaRadicaInternoDestinatarios::find($id);
 
             if (! $destinatario) {
+                DB::rollBack();
+
                 return $this->errorResponse('Destinatario no encontrado', null, 404);
             }
 
@@ -375,6 +379,8 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
             $radicado = VentanillaRadicaInterno::find($radica_interno_id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicado interno no encontrado', null, 404);
             }
 

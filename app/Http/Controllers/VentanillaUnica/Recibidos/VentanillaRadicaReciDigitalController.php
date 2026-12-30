@@ -47,6 +47,8 @@ class VentanillaRadicaReciDigitalController extends Controller
             $radicado = VentanillaRadicaReci::find($id);
 
             if (! $radicado) {
+                DB::rollBack();
+
                 return $this->errorResponse('Radicación no encontrada', null, 404);
             }
 
@@ -190,6 +192,8 @@ class VentanillaRadicaReciDigitalController extends Controller
             $radicado = VentanillaRadicaReci::find($id);
 
             if (! $radicado || ! $radicado->archivo_digital) {
+                DB::rollBack();
+
                 return $this->errorResponse('Archivo no encontrado', null, 404);
             }
 

@@ -70,6 +70,8 @@ class VentanillaRadicaReciResponsableController extends Controller
             $validatedData = $request->validated();
 
             if (! isset($validatedData['responsables']) || ! is_array($validatedData['responsables']) || empty($validatedData['responsables'])) {
+                DB::rollBack();
+
                 return $this->errorResponse('Se debe enviar un array de responsables no vacío', null, 400);
             }
 
@@ -168,6 +170,8 @@ class VentanillaRadicaReciResponsableController extends Controller
             $responsable = VentanillaRadicaReciResponsable::find($id);
 
             if (! $responsable) {
+                DB::rollBack();
+
                 return $this->errorResponse('Responsable no encontrado', null, 404);
             }
 
@@ -207,6 +211,8 @@ class VentanillaRadicaReciResponsableController extends Controller
             $responsable = VentanillaRadicaReciResponsable::find($id);
 
             if (! $responsable) {
+                DB::rollBack();
+
                 return $this->errorResponse('Responsable no encontrado', null, 404);
             }
 

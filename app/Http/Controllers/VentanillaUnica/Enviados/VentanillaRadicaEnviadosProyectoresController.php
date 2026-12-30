@@ -63,6 +63,8 @@ class VentanillaRadicaEnviadosProyectoresController extends Controller
             $proyectoresData = $request->validated()['proyectores'] ?? [];
 
             if (empty($proyectoresData)) {
+                DB::rollBack();
+
                 return $this->errorResponse('Se debe enviar un array de proyectores no vacío', null, 400);
             }
 
@@ -71,6 +73,8 @@ class VentanillaRadicaEnviadosProyectoresController extends Controller
             foreach ($proyectoresData as $item) {
                 $radicaEnviadoId = $item['radica_enviado_id'] ?? $request->route('radica_enviado_id');
                 if (! $radicaEnviadoId) {
+                    DB::rollBack();
+
                     return $this->errorResponse('Cada proyector debe incluir radica_enviado_id', null, 400);
                 }
 
@@ -127,6 +131,8 @@ class VentanillaRadicaEnviadosProyectoresController extends Controller
             $proyectoresData = $request->validated()['proyectores'] ?? [];
 
             if (empty($proyectoresData)) {
+                DB::rollBack();
+
                 return $this->errorResponse('Se debe enviar un array de proyectores no vacío', null, 400);
             }
 
@@ -212,6 +218,8 @@ class VentanillaRadicaEnviadosProyectoresController extends Controller
             $proyector = VentanillaRadicaEnviadosProyectores::find($id);
 
             if (! $proyector) {
+                DB::rollBack();
+
                 return $this->errorResponse('Proyector no encontrado', null, 404);
             }
 
@@ -250,6 +258,8 @@ class VentanillaRadicaEnviadosProyectoresController extends Controller
             $proyector = VentanillaRadicaEnviadosProyectores::find($id);
 
             if (! $proyector) {
+                DB::rollBack();
+
                 return $this->errorResponse('Proyector no encontrado', null, 404);
             }
 
