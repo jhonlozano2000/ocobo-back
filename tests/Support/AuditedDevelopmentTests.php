@@ -172,6 +172,7 @@ use Tests\Feature\VentanillaUnica\OcrSegundoPlanoTest;
 use Tests\Feature\VentanillaUnica\OcrServicioTokenTest;
 use Tests\Feature\VentanillaUnica\PermisoArchivosPqrsTest;
 use Tests\Feature\VentanillaUnica\PermisoPaseCompartirRecibidosTest;
+use Tests\Feature\VentanillaUnica\PqrsDirectaRadicadoAccesoTest;
 use Tests\Feature\VentanillaUnica\ProrrogaPqrsTest;
 use Tests\Feature\VentanillaUnica\ProximoAVencerDiasHabilesTest;
 use Tests\Feature\VentanillaUnica\RadicadoInternoDependenciaOrigenTest;
@@ -404,6 +405,7 @@ return [
     OcrServicioTokenTest::class,
     PermisoArchivosPqrsTest::class,
     PermisoPaseCompartirRecibidosTest::class,
+    PqrsDirectaRadicadoAccesoTest::class,
     ProrrogaPqrsTest::class,
     ProximoAVencerDiasHabilesTest::class,
     RadicadoInternoDependenciaOrigenTest::class,

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Ventanilla\Pqrs;
 
+use App\Http\Middleware\AccesoRadicado;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 
@@ -20,7 +21,7 @@ class StorePqrsRequest extends FormRequest
     public function rules(): array
     {
         $rules = [
-            'ventanilla_radica_reci_id' => 'nullable|exists:ventanilla_radica_reci,id',
+            'ventanilla_radica_reci_id' => ['bail', 'nullable', 'exists:ventanilla_radica_reci,id', $this->radicadoVisible()],
             'tipo_pqrs_id' => 'required|exists:config_listas_detalles,id',
             'gestion_tercero_id' => 'nullable|exists:gestion_terceros,id',
             'clasificacion_documental_trd_id' => 'nullable|exists:clasificacion_documental_trd,id',
@@ -50,13 +51,43 @@ class StorePqrsRequest extends FormRequest
         ];
 
         if ($this->filled('ventanilla_radica_reci_id')) {
-            $rules['ventanilla_radica_reci_id'] = 'nullable|exists:ventanilla_radica_reci,id|unique:ventanilla_pqrs,ventanilla_radica_reci_id';
+            // El ABAC va antes que `unique`: a quien no ve el radicado, "ya tiene un PQRS asociado"
+            // le confirmaría que existe y en qué estado está.
+            $rules['ventanilla_radica_reci_id'] = [
+                'bail',
+                'nullable',
+                'exists:ventanilla_radica_reci,id',
+                $this->radicadoVisible(),
+                'unique:ventanilla_pqrs,ventanilla_radica_reci_id',
+            ];
         } elseif (! $this->boolean('es_anonimo')) {
             $rules['nom_afectado'] = 'required|string|max:100';
             $rules['num_docu_afectado'] = 'required|string|max:25';
         }
 
         return $rules;
+    }
+
+    /**
+     * M01-18: el id del radicado llega en el cuerpo, no en la URL, así que esta ruta no puede
+     * llevar el middleware `acceso_radicado` como sí lo llevan todas las de `/pqrs/{id}`. Sin esta
+     * regla, quien tiene el permiso de crear alcanza cualquier radicado recibido del sistema: la
+     * respuesta 201 devuelve el `afectado` (nombre, documento, dirección, teléfono) y el asunto del
+     * radicado, y además consume el único cupo de PQRS del radicado, que la dependencia dueña ya no
+     * podría radicar.
+     *
+     * El mensaje es exactamente el de `exists` a propósito: separar "no existe" de "existe pero no
+     * lo ves" permitiría enumerar los radicados ajenos por la respuesta del validador.
+     */
+    private function radicadoVisible(): \Closure
+    {
+        return function (string $atributo, mixed $valor, \Closure $fallar): void {
+            $usuario = $this->user();
+
+            if (! $usuario || ! AccesoRadicado::permitido($usuario, 'recibido', $valor)) {
+                $fallar('El radicado seleccionado no existe.');
+            }
+        };
     }
 
     public function messages(): array
