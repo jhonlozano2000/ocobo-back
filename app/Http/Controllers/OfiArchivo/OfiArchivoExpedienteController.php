@@ -704,10 +704,11 @@ class OfiArchivoExpedienteController extends Controller
             );
 
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
-            DB::rollBack();
             Storage::disk($disk)->delete($guardados);
             if ($e instanceof HttpExceptionInterface || $e instanceof ModelNotFoundException) {
                 throw $e;

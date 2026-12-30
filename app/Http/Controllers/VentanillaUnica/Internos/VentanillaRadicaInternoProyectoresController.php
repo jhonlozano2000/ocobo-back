@@ -131,13 +131,14 @@ class VentanillaRadicaInternoProyectoresController extends Controller
 
             return $this->successResponse($proyector, 'Proyector creado exitosamente', 201);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al crear el proyector', $e->getMessage(), 500);
         }
@@ -250,13 +251,14 @@ class VentanillaRadicaInternoProyectoresController extends Controller
 
             return $this->successResponse($proyector, 'Proyector actualizado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al actualizar el proyector', $e->getMessage(), 500);
         }

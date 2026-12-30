@@ -119,13 +119,14 @@ class ConfigNumRadicadoController extends Controller
 
             return $this->successResponse($configuracion, 'Formato de numeración actualizado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar la configuración', $e->getMessage());
         }

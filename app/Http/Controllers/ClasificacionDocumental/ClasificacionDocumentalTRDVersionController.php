@@ -147,13 +147,14 @@ class ClasificacionDocumentalTRDVersionController extends Controller
 
             return $this->successResponse($nuevaVersion->load('dependencia'), 'Versión creada exitosamente', 201);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al crear la versión', $e->getMessage(), 500);
         }

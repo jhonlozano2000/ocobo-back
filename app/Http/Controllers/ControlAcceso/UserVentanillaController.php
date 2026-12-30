@@ -170,13 +170,14 @@ class UserVentanillaController extends Controller
                 'Asignación de ventanilla creada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al crear la asignación', $e->getMessage());
         }
@@ -314,13 +315,14 @@ class UserVentanillaController extends Controller
                 'Asignación actualizada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar la asignación', $e->getMessage());
         }
@@ -358,13 +360,14 @@ class UserVentanillaController extends Controller
 
             return $this->successResponse(null, 'Asignación eliminada exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al eliminar la asignación', $e->getMessage());
         }

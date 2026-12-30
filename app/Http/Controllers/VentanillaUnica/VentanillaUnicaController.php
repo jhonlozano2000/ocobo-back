@@ -182,13 +182,14 @@ class VentanillaUnicaController extends Controller
                 'Ventanilla creada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al crear la ventanilla', $e->getMessage());
         }
@@ -323,13 +324,14 @@ class VentanillaUnicaController extends Controller
                 'Ventanilla actualizada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar la ventanilla', $e->getMessage());
         }
@@ -384,13 +386,14 @@ class VentanillaUnicaController extends Controller
 
             return $this->successResponse(null, 'Ventanilla eliminada exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al eliminar la ventanilla', $e->getMessage());
         }
@@ -443,13 +446,14 @@ class VentanillaUnicaController extends Controller
 
             return $this->successResponse(null, 'Tipos documentales configurados exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al configurar los tipos documentales', $e->getMessage());
         }

@@ -237,13 +237,14 @@ class VentanillaRadicaReciAdjuntosController extends Controller
 
             return $this->successResponse(null, 'Archivo eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar archivo', $e->getMessage(), 500);
         }

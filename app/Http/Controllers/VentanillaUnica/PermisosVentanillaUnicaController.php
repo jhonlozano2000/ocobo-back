@@ -72,13 +72,14 @@ class PermisosVentanillaUnicaController extends Controller
 
             return $this->successResponse(null, 'Permisos asignados exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al asignar permisos', $e->getMessage());
         }
@@ -274,13 +275,14 @@ class PermisosVentanillaUnicaController extends Controller
 
             return $this->successResponse(null, 'Permisos revocados exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al revocar permisos', $e->getMessage());
         }

@@ -107,13 +107,14 @@ class VentanillaRadicaInternoFirmantesController extends Controller
 
             return $this->errorResponse('Error de validación', $e->errors(), 422);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al asignar firmantes', $e->getMessage(), 500);
         }
@@ -170,13 +171,14 @@ class VentanillaRadicaInternoFirmantesController extends Controller
 
             return $this->errorResponse('Error de validación', $e->errors(), 422);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al asignar firmantes', $e->getMessage(), 500);
         }

@@ -197,13 +197,14 @@ class GestionTerceroController extends Controller
                 201
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             Log::error('GestionTercero: Error al crear el tercero', ['error' => $e->getMessage()]);
 
@@ -289,13 +290,14 @@ class GestionTerceroController extends Controller
                 'Tercero actualizado exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             Log::error('GestionTercero: Error al actualizar el tercero', ['error' => $e->getMessage()]);
 
@@ -340,13 +342,14 @@ class GestionTerceroController extends Controller
 
             return $this->successResponse(null, 'Tercero eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             Log::error('GestionTercero: Error al eliminar el tercero', ['error' => $e->getMessage()]);
 

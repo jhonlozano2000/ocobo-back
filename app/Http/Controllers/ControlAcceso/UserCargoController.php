@@ -203,13 +203,14 @@ class UserCargoController extends Controller
                 'Cargo asignado exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al asignar el cargo', $e->getMessage());
         }
@@ -301,13 +302,14 @@ class UserCargoController extends Controller
 
             return $this->successResponse($data, 'Cargo finalizado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al finalizar el cargo', $e->getMessage());
         }

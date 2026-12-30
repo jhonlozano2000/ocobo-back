@@ -163,13 +163,14 @@ class ConfigListaDetalleController extends Controller
                 'Detalle de lista creado exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al crear el detalle', $e->getMessage());
         }
@@ -301,13 +302,14 @@ class ConfigListaDetalleController extends Controller
                 'Detalle de lista actualizado exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar el detalle', $e->getMessage());
         }
@@ -360,13 +362,14 @@ class ConfigListaDetalleController extends Controller
 
             return $this->successResponse(null, 'Detalle de lista eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al eliminar el detalle', $e->getMessage());
         }

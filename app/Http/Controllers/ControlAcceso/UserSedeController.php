@@ -179,13 +179,14 @@ class UserSedeController extends Controller
                 'Relación usuario-sede creada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al crear la relación usuario-sede', $e->getMessage());
         }
@@ -315,13 +316,14 @@ class UserSedeController extends Controller
                 'Relación usuario-sede actualizada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar la relación usuario-sede', $e->getMessage());
         }
@@ -359,13 +361,14 @@ class UserSedeController extends Controller
 
             return $this->successResponse(null, 'Relación usuario-sede eliminada exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al eliminar la relación usuario-sede', $e->getMessage());
         }
@@ -543,13 +546,14 @@ class UserSedeController extends Controller
 
             return $this->validationResponse($e->errors(), 'Error de validación');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al sincronizar las sedes del usuario', $e->getMessage());
         }

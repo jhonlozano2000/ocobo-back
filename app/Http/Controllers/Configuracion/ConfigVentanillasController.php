@@ -167,13 +167,14 @@ class ConfigVentanillasController extends Controller
                 'Ventanilla creada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al crear la ventanilla', $e->getMessage());
         }
@@ -297,13 +298,14 @@ class ConfigVentanillasController extends Controller
                 'Ventanilla actualizada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar la ventanilla', $e->getMessage());
         }
@@ -341,13 +343,14 @@ class ConfigVentanillasController extends Controller
 
             return $this->successResponse(null, 'Ventanilla eliminada exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al eliminar la ventanilla', $e->getMessage());
         }

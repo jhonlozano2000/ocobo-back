@@ -1668,13 +1668,14 @@ class VentanillaPqrsController extends Controller
 
                 return $this->successResponse($eliminados, count($eliminados).' PQRS eliminadas exitosamente');
             } catch (\Exception $e) {
+                DB::rollBack();
+
                 if ($e instanceof ValidationException) {
                     throw $e;
                 }
                 if ($e instanceof HttpExceptionInterface) {
                     throw $e;
                 }
-                DB::rollBack();
                 throw $e;
             }
         } catch (\Exception $e) {

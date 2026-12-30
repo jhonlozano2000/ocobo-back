@@ -137,13 +137,14 @@ class VentanillaRadicaReciDigitalController extends Controller
                 'ocr_en_proceso' => true,
             ], 'Archivo subido exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al subir el archivo', $e->getMessage(), 500);
         }
@@ -218,13 +219,14 @@ class VentanillaRadicaReciDigitalController extends Controller
                 'deleted_at' => now(),
             ], 'Archivo eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar el archivo', $e->getMessage(), 500);
         }

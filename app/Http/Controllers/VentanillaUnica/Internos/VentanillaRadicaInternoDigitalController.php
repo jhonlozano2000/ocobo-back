@@ -107,13 +107,14 @@ class VentanillaRadicaInternoDigitalController extends Controller
                 'file_url' => $fileUrl,
             ], 'Archivo digital subido exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al subir el archivo digital', $e->getMessage(), 500);
         }

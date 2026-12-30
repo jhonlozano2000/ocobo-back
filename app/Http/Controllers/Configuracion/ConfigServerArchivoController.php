@@ -167,13 +167,14 @@ class ConfigServerArchivoController extends Controller
                 'Servidor de archivos creado exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al crear el servidor', $e->getMessage());
         }
@@ -315,13 +316,14 @@ class ConfigServerArchivoController extends Controller
                 'Servidor de archivos actualizado exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar el servidor', $e->getMessage());
         }
@@ -359,13 +361,14 @@ class ConfigServerArchivoController extends Controller
 
             return $this->successResponse(null, 'Servidor de archivos eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al eliminar el servidor', $e->getMessage());
         }

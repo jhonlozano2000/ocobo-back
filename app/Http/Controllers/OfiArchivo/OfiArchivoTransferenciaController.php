@@ -143,13 +143,14 @@ class OfiArchivoTransferenciaController extends Controller
                 'Transferencia '.($request->estado === 'aprobada' ? 'aprobada' : 'rechazada')
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al procesar la transferencia', $e->getMessage());
         }

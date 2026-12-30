@@ -262,13 +262,14 @@ class FirmaElectronicaController extends Controller
             );
 
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             Log::error('Error en proceso de firma electrónica', [
                 'user_id' => $user->id,

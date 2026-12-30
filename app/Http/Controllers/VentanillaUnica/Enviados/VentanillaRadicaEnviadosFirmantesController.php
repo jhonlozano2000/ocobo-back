@@ -106,13 +106,14 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
 
             return $this->successResponse($firmasCreadas, 'Firmantes asignados exitosamente', 201);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al asignar firmantes', $e->getMessage(), 500);
         }
@@ -168,13 +169,14 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
 
             return $this->errorResponse('Error de validación', $e->errors(), 422);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al asignar firmantes', $e->getMessage(), 500);
         }
@@ -227,13 +229,14 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
                 'Firmante actualizado exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al actualizar el firmante', $e->getMessage(), 500);
         }
@@ -256,13 +259,14 @@ class VentanillaRadicaEnviadosFirmantesController extends Controller
 
             return $this->successResponse(null, 'Firmante eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar el firmante', $e->getMessage(), 500);
         }

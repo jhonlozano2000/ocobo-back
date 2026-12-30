@@ -104,13 +104,14 @@ class VentanillaRadicaEnviadosDigitalController extends Controller
                 'file_url' => $fileUrl,
             ], 'Archivo subido exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
             \Log::error('Error en upload archivo digital enviado', [
                 'radicado_id' => $id,
                 'error' => $e->getMessage(),
@@ -178,13 +179,14 @@ class VentanillaRadicaEnviadosDigitalController extends Controller
                 'deleted_at' => now(),
             ], 'Archivo eliminado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al eliminar el archivo', $e->getMessage(), 500);
         }

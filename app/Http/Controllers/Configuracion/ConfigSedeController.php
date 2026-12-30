@@ -168,13 +168,14 @@ class ConfigSedeController extends Controller
                 'Sede creada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al crear la sede', $e->getMessage());
         }
@@ -305,13 +306,14 @@ class ConfigSedeController extends Controller
                 'Sede actualizada exitosamente'
             );
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al actualizar la sede', $e->getMessage());
         }
@@ -349,13 +351,14 @@ class ConfigSedeController extends Controller
 
             return $this->successResponse(null, 'Sede eliminada exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->serverErrorResponse('Error al eliminar la sede', $e->getMessage());
         }

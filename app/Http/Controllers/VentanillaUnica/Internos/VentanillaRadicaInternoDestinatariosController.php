@@ -108,13 +108,14 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
 
             return $this->successResponse($destinatario, 'Destinatario creado exitosamente', 201);
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al crear el destinatario', $e->getMessage(), 500);
         }
@@ -301,13 +302,14 @@ class VentanillaRadicaInternoDestinatariosController extends Controller
 
             return $this->successResponse($destinatario, 'Destinatario actualizado exitosamente');
         } catch (\Exception $e) {
+            DB::rollBack();
+
             if ($e instanceof ValidationException) {
                 throw $e;
             }
             if ($e instanceof HttpExceptionInterface) {
                 throw $e;
             }
-            DB::rollBack();
 
             return $this->errorResponse('Error al actualizar el destinatario', $e->getMessage(), 500);
         }
